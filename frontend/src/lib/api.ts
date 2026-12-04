@@ -38,6 +38,39 @@ export type SavedItem = {
 
 export type SavedPage = { items: SavedItem[]; next_before: number | null }
 
+export type SyncSettings = {
+  enabled: boolean
+  interval: number
+  directory: string
+  kinds: SavedKind[]
+}
+
+export type SyncItemState = "download" | "existing" | "complete" | "queued" | "skipped"
+
+export type SyncSummary = Record<SyncItemState, number> & { time: number }
+
+export type SyncPreview = {
+  token: string
+  expires: number
+  directory: string
+  first: boolean
+  counts: Record<SyncItemState, number> & { repeated: number }
+  total: number
+  page_size: number
+  items: { name: string; size: number | null; state: SyncItemState; detail: string | null }[]
+}
+
+export type SyncStatus = {
+  settings: SyncSettings
+  default_directory: string
+  phase: "idle" | "previewing" | "syncing"
+  last: SyncSummary | null
+  last_error: string | null
+  next_run: number | null
+  preview_error: string | null
+  preview: SyncPreview | null
+}
+
 export type JobStatus = "queued" | "downloading" | "complete" | "failed"
 
 export type Job = {
@@ -50,6 +83,7 @@ export type Job = {
   bytes: number
   error: string | null
   created: number
+  result: "existing" | "duplicate" | null
 }
 
 export type JobPage = {
@@ -123,6 +157,11 @@ export const api = {
   password: (password: string) => post<TelegramStatus>("/api/telegram/password", { password }),
   saved: (before: number, kinds: SavedKind[]) =>
     request<SavedPage>(`/api/saved?before=${before}&kinds=${kinds.join(",")}`),
+  sync: (page: number) => request<SyncStatus>(`/api/sync?page=${page}`),
+  saveSync: (settings: SyncSettings) => post<SyncSettings>("/api/sync/settings", settings),
+  previewSync: () => post<{ phase: "previewing" }>("/api/sync/preview"),
+  discardSync: () => post<{ status: "discarded" }>("/api/sync/discard"),
+  runSync: (token: string) => post<SyncSummary>("/api/sync/run", { token }),
   jobs: (page: number) => request<JobPage>(`/api/jobs?page=${page}`),
   enqueue: (saved_ids: number[], links: string[], kinds?: MediaKind[]) =>
     post<EnqueueResult>("/api/jobs", { saved_ids, links, kinds }),

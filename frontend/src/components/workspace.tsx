@@ -175,6 +175,7 @@ export function Workspace({
           accountName={accountName}
           onLock={onLock}
           onTelegramStatus={onTelegramStatus}
+          onViewQueue={handleEnqueued}
         />
       )}
     </>

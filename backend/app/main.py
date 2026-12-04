@@ -11,9 +11,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .access import WebAccess
-from .config import RuntimeConfig, Settings
+from .config import RuntimeConfig, Settings, parse_sync, sync_directory
 from .media import KINDS, Problem, parse_link
 from .queue import Jobs
+from .sync import SavedSync
 from .telegram import Telegram, translate
 
 COOKIE = "telegram_sync_session"
@@ -58,6 +59,17 @@ class SettingsUpdate(BaseModel):
     allow_protected: bool | None = None
 
 
+class SyncUpdate(BaseModel):
+    enabled: bool
+    interval: int = Field(ge=1, le=1440)
+    directory: str = Field(max_length=4096)
+    kinds: list[Literal["video", "photo", "file", "link"]] = Field(min_length=1, max_length=4)
+
+
+class SyncConfirm(BaseModel):
+    token: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
 def create_app(settings: Settings, telegram=None):
     telegram = telegram if telegram is not None else Telegram(settings)
 
@@ -73,12 +85,18 @@ def create_app(settings: Settings, telegram=None):
         if hasattr(telegram, "reconfigure"):
             await telegram.reconfigure(config.api_id, config.api_hash)
         telegram.allow_protected = config.allow_protected
-        app.state.jobs = Jobs(settings.data_dir / "jobs.sqlite3", settings.download_dir, telegram, config.workers)
+        app.state.jobs = Jobs(
+            settings.data_dir / "jobs.sqlite3", settings.download_dir, telegram, config.workers,
+            resolve_sync=lambda path: sync_directory(settings, path),
+        )
+        app.state.sync = SavedSync(config, telegram, app.state.jobs)
         app.state.unlock_failures = deque()
         await app.state.jobs.start()
+        app.state.sync.start()
         try:
             yield
         finally:
+            await app.state.sync.close()
             await app.state.jobs.close()
             await telegram.close()
 
@@ -188,6 +206,8 @@ def create_app(settings: Settings, telegram=None):
             workers=body.workers,
             allow_protected=body.allow_protected,
         )
+        if api_changed or protected_changed:
+            request.app.state.sync.invalidate()
         if api_changed and hasattr(telegram, "reconfigure"):
             await telegram.reconfigure(config.api_id, config.api_hash)
         if workers_changed:
@@ -201,9 +221,10 @@ def create_app(settings: Settings, telegram=None):
         return await tg(telegram.status())
 
     @private.post("/telegram/logout")
-    async def telegram_logout():
+    async def telegram_logout(request: Request):
         if not hasattr(telegram, "logout"):
             raise Problem("当前会话不支持退出。", 501)
+        request.app.state.sync.invalidate()
         return await tg(telegram.logout())
 
     @private.post("/telegram/code")
@@ -221,6 +242,36 @@ def create_app(settings: Settings, telegram=None):
     @private.get("/saved")
     async def saved(before: int = Query(0, ge=0, le=MAX_ID), kinds: str = Query("video,link", pattern=SAVED_KINDS)):
         return await tg(telegram.saved(before, set(kinds.split(","))))
+
+    @private.get("/sync")
+    async def sync_status(request: Request, page: int = Query(1, ge=1)):
+        config = request.app.state.config
+        return {"settings": config.sync, "default_directory": str(settings.download_dir.resolve()),
+                **request.app.state.sync.status(page)}
+
+    @private.post("/sync/settings")
+    async def sync_settings(body: SyncUpdate, request: Request):
+        config = request.app.state.config
+        previous = config.sync
+        config.update_sync(parse_sync(body.model_dump()))
+        if previous != config.sync:
+            request.app.state.sync.invalidate()
+            request.app.state.sync.reschedule()
+        return config.sync
+
+    @private.post("/sync/preview", status_code=202)
+    async def sync_preview(request: Request):
+        request.app.state.sync.begin(manual=True)
+        return {"phase": "previewing"}
+
+    @private.post("/sync/discard")
+    async def discard_sync_preview(request: Request):
+        request.app.state.sync.discard()
+        return {"status": "discarded"}
+
+    @private.post("/sync/run")
+    async def sync_run(body: SyncConfirm, request: Request):
+        return await tg(request.app.state.sync.confirm(body.token))
 
     @private.get("/jobs")
     async def jobs(request: Request, page: int = Query(1, ge=1, le=10000)):

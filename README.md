@@ -4,7 +4,8 @@
 
 - **收藏夹（Saved Messages）**：按所选类型（视频、图片、文件、消息链接）分页列出收藏，支持批量提交下载；消息链接只取所选类型的附件，只选链接时取全部类型。贴纸、GIF 动图和语音消息不计入。
 - **消息链接**：支持公开频道、账号已加入的私有频道或超级群、论坛话题，以及包含视频的媒体相册；链接解析页只下载视频。带 `?single` 的链接只取指定的一条消息。
-- **下载队列**：提供下载进度，按账号和文件去重，失败可重试。任务和会话写入 SQLite，服务重启后未完成任务重新下载。完整文件才会出现在下载目录中，也可以通过 API 下载成品。
+- **下载队列**：提供下载进度，按账号、Telegram 文件 ID 和目标目录去重，失败可重试。任务和会话写入 SQLite，服务重启后未完成任务重新下载。完整文件才会出现在下载目录中，也可以通过 API 下载成品。
+- **收藏夹同步**：按类型和时间间隔同步到本地，首次全量、之后增量，支持先预览再确认，以及识别本地已有文件。
 
 不支持外部网站链接、评论链接、故事、未加入的私有频道、付费媒体或阅后即焚媒体。开启内容保护（禁止转发与保存）的频道或群组默认不下载，可在 WebUI 设置页切换为允许，或预设环境变量 `ALLOW_PROTECTED_CONTENT=1`；该开关保存在 `DATA_DIR/settings.json`，持久化生效。只下载自己有权保存的内容。
 
@@ -37,6 +38,14 @@
 docker compose pull
 docker compose up -d
 ```
+
+## 收藏夹同步
+
+在「设置 → 收藏夹同步」选择类型、目标目录和间隔（1–1440 分钟）。「启用定时同步」默认关闭；开启并保存后，服务端在设定间隔到期时同步，无需保持 WebUI 打开。未启用定时也可点「预览同步」，检查待下载、本地已存在、已下载、已在队列和无法处理的条目，再点「确认同步」。预览不创建任务、不推进进度，生成后 15 分钟内有效；有效期间暂缓定时同步。关闭或取消预览不执行同步。
+
+- 目标目录留空时使用 `DOWNLOAD_DIR`（容器内默认 `/downloads`）。可直接选择预先创建的 `/downloads` 子目录。若要同步到另一个宿主目录，**先**在 Compose 中将该目录以读写方式挂载到容器（例如 `/sync-target`），设置 `SYNC_ROOT=/sync-target` 并重建容器，再在 WebUI 填写 `/sync-target` 或其子目录。同步目录须已存在，运行用户须可读写，文件系统须支持硬链接。仅挂载专用目标目录，不要挂载系统目录或凭据目录。
+- 进度按 Telegram 账号、目标目录和类型组合保存在 SQLite。首次扫描全量，后续只处理新增消息，不删除本地文件，也不追踪既有收藏消息的编辑。遇到连接错误或限流不会推进进度；不可访问或无对应附件的链接记为略过，已入队但下载失败的任务可在队列重试。
+- 同一目录内重复的 Telegram 文件 ID 不会再次下载。本地已有未登记的同名、同大小普通文件会直接标记为已下载，这是启发式校验，并不证明字节相同。其他文件下载后在目标目录用 SHA-256 比对同大小文件；相同内容复用已有文件，否则按原名保存，重名用 `(2)` 等后缀，绝不覆盖。内容相同但文件 ID 或名称不同，仍可能需要先传输一次才能比对。手动从收藏夹或链接页加入的下载任务仍使用默认下载目录和原有命名方式。
 
 ## 本地开发
 
@@ -75,6 +84,8 @@ npm run dev
 | `GET /api/telegram`、`POST /api/telegram/logout` | 查询登录阶段：`unconfigured`、`phone`、`code`、`password`、`ready`；退出当前 Telegram 会话 |
 | `POST /api/telegram/code`、`POST /api/telegram/sign-in`、`POST /api/telegram/password` | 依次发送 `{"phone":"+…"}`、`{"code":"…"}`、`{"password":"…"}`（仅两步验证时）；按响应的 `step` 切换页面 |
 | `GET /api/saved?before=0&kinds=video,photo,file,link` | 分页读取收藏，`kinds` 为逗号分隔的类型，缺省为 `video,link`；响应 `items`（附件带 `kind`）、`next_before` |
+| `GET /api/sync?page=1`、`POST /api/sync/settings` | 查看设置、调度和分页预览状态；保存 `{"enabled":false,"interval":60,"directory":"","kinds":["video","photo","file","link"]}` |
+| `POST /api/sync/preview`、`POST /api/sync/discard`、`POST /api/sync/run` | 后台生成只读预览（202）、取消预览、用 `{"token":"…"}` 确认当前预览并提交队列 |
 | `POST /api/jobs`、`GET /api/jobs?page=1` | 提交 `{"saved_ids":[],"links":[],"kinds":["video"]}`，`kinds` 决定从链接取 `video`、`photo`、`file` 中的哪些附件，缺省只取视频；响应 `added`、`duplicates`、`errors`。队列查询返回 `items`、`has_more`、`counts` |
 | `POST /api/jobs/{job_id}/retry`、`GET /api/jobs/{job_id}/file` | 重试失败任务；下载已完成的文件 |
 

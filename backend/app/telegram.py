@@ -198,6 +198,28 @@ class Telegram:
         if self.client is not None:
             await self.client.disconnect()
 
+    async def sync_head(self, client):
+        async with asyncio.timeout(45):
+            latest = await client.get_messages("me", limit=1)
+        return latest[0].id if latest else 0
+
+    async def sync_page(self, client, after: int):
+        async with asyncio.timeout(45):
+            return [message async for message in client.iter_messages("me", min_id=after, reverse=True, limit=100)]
+
+    def sync_entries(self, account, message, kinds):
+        if not isinstance(message, types.Message):
+            return [], [], []
+        attachment = message_media(message)
+        include_attachment = attachment is not None and attachment.kind in kinds
+        links = message_links(message) if "link" in kinds else []
+        if not include_attachment and not links:
+            return [], [], []
+        if protected(message, allow_forwarding_blocked=self.allow_protected):
+            return [], [], [{"entry": f"#{message.id}", "error": "收藏消息受保护，无法同步。"}]
+        records = [media_record(account, "saved", message, attachment)] if include_attachment else []
+        return records, links, []
+
     async def saved(self, before: int, kinds: set[str] = frozenset({"video", "link"})):
         client, account = await self.require()
         items, last_id, seen = [], None, 0

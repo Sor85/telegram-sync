@@ -1,10 +1,10 @@
 import json
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from .media import Problem
+from .media import KINDS, Problem
 
 API_HASH_RE = re.compile(r"[a-fA-F0-9]{32}")
 API_ID_RE = re.compile(r"[1-9][0-9]{0,9}")
@@ -41,6 +41,7 @@ class Settings:
     workers: int = 2
     allow_protected: bool = False
     secure_cookie: bool = False
+    sync_root: Path | None = None
 
     @classmethod
     def from_env(cls):
@@ -57,6 +58,9 @@ class Settings:
         if not 1 <= workers <= 4:
             raise RuntimeError("DOWNLOAD_WORKERS 必须介于 1 和 4 之间")
         root = Path(__file__).resolve().parents[2]
+        sync_root = os.getenv("SYNC_ROOT", "")
+        if sync_root and not Path(sync_root).is_absolute():
+            raise RuntimeError("SYNC_ROOT 必须是绝对路径")
         return cls(
             web_key=key,
             data_dir=Path(os.getenv("DATA_DIR", root / "data")),
@@ -67,7 +71,57 @@ class Settings:
             workers=workers,
             allow_protected=os.getenv("ALLOW_PROTECTED_CONTENT") == "1",
             secure_cookie=os.getenv("SECURE_COOKIE") == "1",
+            sync_root=Path(sync_root) if sync_root else None,
         )
+
+
+SYNC_KINDS = (*KINDS, "link")
+
+
+@dataclass(frozen=True)
+class SyncSettings:
+    enabled: bool = False
+    interval: int = 60
+    directory: str = ""
+    kinds: tuple[str, ...] = ("video", "photo", "file", "link")
+
+
+def sync_directory(settings: Settings, directory: str) -> Path:
+    path = Path(directory) if directory else settings.download_dir
+    if directory and not path.is_absolute():
+        raise Problem("同步目录必须是服务端的绝对路径。", 422)
+    try:
+        resolved = path.resolve(strict=True)
+        if directory and path != resolved:
+            raise Problem("同步目录不能包含符号链接或上级目录跳转。", 422)
+        path = resolved
+        if directory and path != settings.download_dir.resolve():
+            root = (settings.sync_root or settings.download_dir).resolve()
+            if not path.is_relative_to(root):
+                raise Problem("同步目录必须位于服务端允许的同步根目录内。", 422)
+        private = (settings.data_dir.resolve(), settings.frontend_dir.resolve())
+        if any(path == root or root in path.parents or path in root.parents for root in private):
+            raise Problem("同步目录不能与应用数据目录或网页目录重叠。", 422)
+        if not path.is_dir() or not os.access(path, os.R_OK | os.W_OK | os.X_OK):
+            raise OSError
+    except (OSError, ValueError, RuntimeError):
+        raise Problem("同步目录不存在或不可读写；容器部署时需先挂载该目录。", 422) from None
+    return path
+
+
+def parse_sync(raw: dict) -> SyncSettings:
+    enabled = raw.get("enabled")
+    interval = raw.get("interval")
+    directory = raw.get("directory")
+    kinds = raw.get("kinds")
+    if (
+        not isinstance(enabled, bool) or type(interval) is not int or not 1 <= interval <= 1440
+        or not isinstance(directory, str) or len(directory) > 4096 or "\x00" in directory
+        or not isinstance(kinds, (list, tuple)) or not 1 <= len(kinds) <= len(SYNC_KINDS)
+        or any(kind not in SYNC_KINDS for kind in kinds)
+    ):
+        raise Problem("同步设置无效。", 422)
+    return SyncSettings(enabled, interval, directory.strip(), tuple(kind for kind in SYNC_KINDS if kind in kinds))
 
 
 class RuntimeConfig:
@@ -102,7 +156,23 @@ class RuntimeConfig:
             cleaned["workers"] = raw["workers"]
         if isinstance(raw.get("allow_protected"), bool):
             cleaned["allow_protected"] = raw["allow_protected"]
+        if isinstance(raw.get("sync"), dict):
+            try:
+                cleaned["sync"] = asdict(parse_sync(raw["sync"]))
+            except Problem:
+                pass
         self.overrides = cleaned
+
+    @property
+    def sync(self) -> SyncSettings:
+        return SyncSettings(**self.overrides.get("sync", {}))
+
+    def update_sync(self, sync: SyncSettings):
+        # Keep a canonical path so a symlink in a configured alias cannot redirect queued writes.
+        directory = str(sync_directory(self.base, sync.directory)) if sync.directory else ""
+        next_overrides = {**self.overrides, "sync": asdict(replace(sync, directory=directory))}
+        self._save(next_overrides)
+        self.overrides = next_overrides
 
     @property
     def api_id(self) -> int:

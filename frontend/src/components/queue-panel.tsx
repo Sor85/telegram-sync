@@ -542,6 +542,12 @@ export function QueuePanel({
                                 <span className="tabular-nums">
                                   {formatDate(new Date(job.created * 1000))}
                                 </span>
+                                {job.status === "complete" && job.result && (
+                                  <>
+                                    <span>·</span>
+                                    <span>{job.result === "existing" ? "本地已存在" : "内容重复，已复用"}</span>
+                                  </>
+                                )}
                               </div>
                             </div>
                           </div>

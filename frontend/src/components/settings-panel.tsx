@@ -16,6 +16,7 @@ import {
 } from "@tabler/icons-react"
 import { toast } from "sonner"
 
+import { SyncCard } from "@/components/sync-card"
 import { useTheme } from "@/components/theme-provider"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
@@ -67,10 +68,12 @@ export function SettingsPanel({
   accountName,
   onLock,
   onTelegramStatus,
+  onViewQueue,
 }: {
   accountName: string
   onLock: () => void
   onTelegramStatus: (next: TelegramStatus) => void
+  onViewQueue: () => void
 }) {
   const { theme, setTheme } = useTheme()
   const [settings, setSettings] = useState<RuntimeSettings | null>(null)
@@ -197,7 +200,7 @@ export function SettingsPanel({
         <div className="flex flex-col gap-0.5">
           <h2 className="text-lg font-semibold tracking-tight text-foreground">设置</h2>
           <p className="text-sm text-muted-foreground">
-            在 WebUI 中管理 Telegram API 凭据、下载并发、受保护内容与会话安全，修改后实时生效。
+            管理收藏夹同步、Telegram API 凭据、下载并发、受保护内容与会话安全，修改后实时生效。
           </p>
         </div>
       </div>
@@ -218,6 +221,8 @@ export function SettingsPanel({
             </div>
           ) : (
             <>
+              <SyncCard onViewQueue={onViewQueue} />
+
               <Card className="rounded-2xl shadow-none ring-1 ring-border/75">
                 <CardHeader className="px-6 pt-5 pb-1">
                   <div className="flex flex-wrap items-center justify-between gap-2">
