@@ -93,11 +93,13 @@ def message_links(message) -> list[Link]:
     return list(links.values())
 
 
-def protected(message, chat=None) -> bool:
+def protected(message, chat=None, allow_forwarding_blocked: bool = False) -> bool:
+    """Paid and self-destructing media never yield a complete file; the forwarding
+    restriction (`noforwards`) is only a client-side policy and can be allowed explicitly."""
     media = getattr(message, "media", None)
     return bool(
-        getattr(chat, "noforwards", False)
-        or getattr(message, "noforwards", False)
+        not allow_forwarding_blocked
+        and (getattr(chat, "noforwards", False) or getattr(message, "noforwards", False))
         or getattr(message, "ttl_period", None) is not None
         or getattr(media, "ttl_seconds", None) is not None
         or isinstance(media, types.MessageMediaPaidMedia)

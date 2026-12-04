@@ -67,6 +67,8 @@ class Telegram:
         self.client = None
         self.lock = asyncio.Lock()
         self.pending = None
+        # Mirrors the runtime setting: download from chats that enable content protection.
+        self.allow_protected = False
 
     @property
     def configured(self):
@@ -196,7 +198,7 @@ class Telegram:
             async for message in client.iter_messages("me", offset_id=before, limit=100):
                 last_id = message.id
                 seen += 1
-                if not isinstance(message, types.Message) or protected(message):
+                if not isinstance(message, types.Message) or protected(message, allow_forwarding_blocked=self.allow_protected):
                     continue
                 document = video_document(message)
                 links = [link.url for link in message_links(message)]
@@ -215,14 +217,13 @@ class Telegram:
         message = await client.get_messages("me", ids=message_id)
         return self.check_video(account, "saved", message_id, message)
 
-    @staticmethod
-    def check_video(account, source, message_id, message, chat=None):
+    def check_video(self, account, source, message_id, message, chat=None):
         if not isinstance(message, types.Message) or message.id != message_id:
             raise Problem("消息不存在，或当前账号无法读取。", 404)
         if chat is not None and message.chat_id != utils.get_peer_id(chat):
             raise Problem("返回的消息不在指定频道或群组。", 404)
-        if protected(message, chat):
-            raise Problem("内容受保护，不允许下载。", 403)
+        if protected(message, chat, allow_forwarding_blocked=self.allow_protected):
+            raise Problem("内容受保护，不允许下载；可在设置中允许下载受保护内容。", 403)
         document = video_document(message)
         if document is None or document.size <= 0:
             raise Problem("这条消息没有可下载的视频文件。", 422)
@@ -246,8 +247,8 @@ class Telegram:
         chat = await client.get_entity(peer)
         if not isinstance(chat, types.Channel):
             raise Problem("链接没有指向频道或超级群。", 422)
-        if chat.noforwards:
-            raise Problem("此频道或群组已启用内容保护，不允许下载。", 403)
+        if chat.noforwards and not self.allow_protected:
+            raise Problem("此频道或群组已启用内容保护，不允许下载；可在设置中允许下载受保护内容。", 403)
         if isinstance(link.peer, int) and chat.left and not chat.username and not any(
             username.active for username in (chat.usernames or [])
         ):
@@ -259,8 +260,8 @@ class Telegram:
         message = await client.get_messages(chat, ids=link.message)
         if not isinstance(message, types.Message) or message.id != link.message or message.chat_id != utils.get_peer_id(chat):
             raise Problem("消息不存在，或当前账号无法读取。", 404)
-        if protected(message, chat):
-            raise Problem("内容受保护，不允许下载。", 403)
+        if protected(message, chat, allow_forwarding_blocked=self.allow_protected):
+            raise Problem("内容受保护，不允许下载；可在设置中允许下载受保护内容。", 403)
         check_topic(message, chat, link.topic)
         if link.single or not message.grouped_id:
             messages = [message]

@@ -214,7 +214,7 @@ export function LinksPanel({
                 <span>不支持范围</span>
               </div>
               <p className="text-xs leading-relaxed text-muted-foreground">
-                外部网站链接、评论链接、故事、未加入私有频道、开启内容保护的频道、付费媒体或阅后即焚媒体。
+                外部网站链接、评论链接、故事、未加入私有频道、付费媒体或阅后即焚媒体。开启内容保护的频道默认不支持，可在设置中允许下载。
               </p>
             </div>
           </div>

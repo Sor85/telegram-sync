@@ -51,6 +51,7 @@ class SettingsUpdate(BaseModel):
     api_id: int | str | None = None
     api_hash: str | None = Field(default=None, max_length=64)
     workers: int | None = Field(default=None, ge=1, le=4)
+    allow_protected: bool | None = None
 
 
 def create_app(settings: Settings, telegram=None):
@@ -67,6 +68,7 @@ def create_app(settings: Settings, telegram=None):
         app.state.config = config
         if hasattr(telegram, "reconfigure"):
             await telegram.reconfigure(config.api_id, config.api_hash)
+        telegram.allow_protected = config.allow_protected
         app.state.jobs = Jobs(settings.data_dir / "jobs.sqlite3", settings.download_dir, telegram, config.workers)
         app.state.unlock_failures = deque()
         await app.state.jobs.start()
@@ -176,15 +178,18 @@ def create_app(settings: Settings, telegram=None):
     @private.post("/settings")
     async def update_settings(body: SettingsUpdate, request: Request):
         config = request.app.state.config
-        api_changed, workers_changed = config.update(
+        api_changed, workers_changed, protected_changed = config.update(
             api_id=body.api_id,
             api_hash=body.api_hash,
             workers=body.workers,
+            allow_protected=body.allow_protected,
         )
         if api_changed and hasattr(telegram, "reconfigure"):
             await telegram.reconfigure(config.api_id, config.api_hash)
         if workers_changed:
             request.app.state.jobs.set_workers(config.workers)
+        if protected_changed:
+            telegram.allow_protected = config.allow_protected
         return {**config.snapshot(), "telegram": await tg(telegram.status())}
 
     @private.get("/telegram")

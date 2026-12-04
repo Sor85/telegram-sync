@@ -6,13 +6,13 @@
 - **消息链接**：支持公开频道、账号已加入的私有频道或超级群、论坛话题，以及包含视频的媒体相册。带 `?single` 的链接只取指定的一条消息。
 - **下载队列**：提供下载进度，按账号和视频文件去重，失败可重试。任务和会话写入 SQLite，服务重启后未完成任务重新下载。完整文件才会出现在下载目录中，也可以通过 API 下载成品。
 
-不支持外部网站链接、评论链接、故事、未加入的私有频道、受保护内容、付费媒体或阅后即焚媒体。只下载自己有权保存的内容。
+不支持外部网站链接、评论链接、故事、未加入的私有频道、付费媒体或阅后即焚媒体。开启内容保护（禁止转发与保存）的频道或群组默认不下载，可在 WebUI 设置页切换为允许，或预设环境变量 `ALLOW_PROTECTED_CONTENT=1`；该开关保存在 `DATA_DIR/settings.json`，持久化生效。只下载自己有权保存的内容。
 
 ## Docker 部署
 
 1. 在 [my.telegram.org](https://my.telegram.org) 的 **API development tools** 获取 `api_id` 和 `api_hash`。
 2. 将项目推送到自己的 GitHub 仓库。默认分支推送后，**构建并发布容器**工作流会先验证代码，再构建并试启动 `linux/amd64`、`linux/arm64` 镜像，通过后发布到 GHCR。也可以在 Actions 页手动触发。实际镜像名和标签以工作流结果为准，例如 `ghcr.io/<owner>/<repo>:latest`。
-3. 在部署机把 `compose.yaml` 和 `.env.example` 放在同一目录，复制 `.env.example` 为 `.env`。填写实际 `TELEGRAM_SYNC_IMAGE`。`WEB_ACCESS_KEY` 可留空，首次打开 WebUI 时强制设置非空密钥；也可用环境变量预设（优先于页面保存值）。不强制字符数，建议使用 `openssl rand -hex 32` 生成随机密钥。`TG_API_ID`、`TG_API_HASH` 和 `DOWNLOAD_WORKERS` 可留空，启动后直接在 WebUI 引导页或设置页配置并持久化。私有镜像需提前登录 GHCR。
+3. 在部署机把 `compose.yaml` 和 `.env.example` 放在同一目录，复制 `.env.example` 为 `.env`。填写实际 `TELEGRAM_SYNC_IMAGE`。`WEB_ACCESS_KEY` 可留空，首次打开 WebUI 时强制设置非空密钥；也可用环境变量预设（优先于页面保存值）。不强制字符数，建议使用 `openssl rand -hex 32` 生成随机密钥。`TG_API_ID`、`TG_API_HASH`、`DOWNLOAD_WORKERS` 和 `ALLOW_PROTECTED_CONTENT` 可留空，启动后直接在 WebUI 引导页或设置页配置并持久化。私有镜像需提前登录 GHCR。
 4. 创建下载目录后启动。容器以 UID/GID `10001` 运行；Linux 上需给这个用户写权限：
 
    ```sh
@@ -71,7 +71,7 @@ npm run dev
 | --- | --- |
 | `GET /api/session`、`POST /api/session/unlock`、`POST /api/session/lock` | 查询 `authorized` / `setup_required`、用 `{"key":"…"}` 解锁并设置 Cookie、清除 Cookie |
 | `POST /api/session/setup` | 仅未设置密钥时可用，提交 `{"key":"…","confirmation":"…"}` 持久化密钥并自动解锁；已初始化或已预设环境密钥时返回 409 |
-| `GET /api/settings`、`POST /api/settings` | 读取和保存运行时设置（`api_id`、`api_hash`、`workers`），持久化至 `DATA_DIR/settings.json` 并立即生效 |
+| `GET /api/settings`、`POST /api/settings` | 读取和保存运行时设置（`api_id`、`api_hash`、`workers`、`allow_protected`），持久化至 `DATA_DIR/settings.json` 并立即生效 |
 | `GET /api/telegram`、`POST /api/telegram/logout` | 查询登录阶段：`unconfigured`、`phone`、`code`、`password`、`ready`；退出当前 Telegram 会话 |
 | `POST /api/telegram/code`、`POST /api/telegram/sign-in`、`POST /api/telegram/password` | 依次发送 `{"phone":"+…"}`、`{"code":"…"}`、`{"password":"…"}`（仅两步验证时）；按响应的 `step` 切换页面 |
 | `GET /api/saved?before=0` | 分页读取收藏；响应 `items`、`next_before` |

@@ -39,6 +39,7 @@ class Settings:
     api_id: int = 0
     api_hash: str = ""
     workers: int = 2
+    allow_protected: bool = False
     secure_cookie: bool = False
 
     @classmethod
@@ -64,6 +65,7 @@ class Settings:
             api_id=int(api_id or 0),
             api_hash=api_hash,
             workers=workers,
+            allow_protected=os.getenv("ALLOW_PROTECTED_CONTENT") == "1",
             secure_cookie=os.getenv("SECURE_COOKIE") == "1",
         )
 
@@ -98,6 +100,8 @@ class RuntimeConfig:
                 pass
         if isinstance(raw.get("workers"), int) and 1 <= raw["workers"] <= 4:
             cleaned["workers"] = raw["workers"]
+        if isinstance(raw.get("allow_protected"), bool):
+            cleaned["allow_protected"] = raw["allow_protected"]
         self.overrides = cleaned
 
     @property
@@ -112,6 +116,10 @@ class RuntimeConfig:
     def workers(self) -> int:
         return int(self.overrides.get("workers", self.base.workers))
 
+    @property
+    def allow_protected(self) -> bool:
+        return bool(self.overrides.get("allow_protected", self.base.allow_protected))
+
     def snapshot(self) -> dict:
         api_source = "webui" if "api_id" in self.overrides else ("env" if self.base.api_id and self.base.api_hash else "none")
         workers_source = "webui" if "workers" in self.overrides else "env"
@@ -120,6 +128,7 @@ class RuntimeConfig:
             "api_hash_configured": bool(self.api_hash),
             "api_hash_preview": mask_api_hash(self.api_hash),
             "workers": self.workers,
+            "allow_protected": self.allow_protected,
             "sources": {"api": api_source, "workers": workers_source},
         }
 
@@ -129,9 +138,11 @@ class RuntimeConfig:
         api_id: int | str | None = None,
         api_hash: str | None = None,
         workers: int | None = None,
-    ) -> tuple[bool, bool]:
+        allow_protected: bool | None = None,
+    ) -> tuple[bool, bool, bool]:
         old_api = (self.api_id, self.api_hash)
         old_workers = self.workers
+        old_protected = self.allow_protected
         next_overrides = dict(self.overrides)
 
         provided_id = api_id is not None and str(api_id).strip() != ""
@@ -149,9 +160,12 @@ class RuntimeConfig:
                 raise Problem("下载并发数必须介于 1 和 4 之间。", 422)
             next_overrides["workers"] = workers
 
+        if allow_protected is not None:
+            next_overrides["allow_protected"] = allow_protected
+
         self._save(next_overrides)
         self.overrides = next_overrides
-        return (self.api_id, self.api_hash) != old_api, self.workers != old_workers
+        return (self.api_id, self.api_hash) != old_api, self.workers != old_workers, self.allow_protected != old_protected
 
     def _save(self, data: dict[str, object]):
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)

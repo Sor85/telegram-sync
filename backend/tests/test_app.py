@@ -180,6 +180,21 @@ def test_channel_protection_and_album(tmp_path):
         else:
             raise AssertionError("protected content was accepted")
 
+        # The same protected chat downloads once protected content is allowed.
+        tg.allow_protected = True
+        assert len(await tg.link_videos(client, 100, parse_link(GOOD))) == 2
+
+        # Paid and self-destructing media stay blocked even when protected content is allowed.
+        paid = types.Message(2, types.PeerChannel(101), media=types.MessageMediaPaidMedia(5, []))
+        for blocked in (paid, message(2, 10)):
+            blocked.ttl_period = 60
+            try:
+                tg.check_video(100, "saved", 2, blocked, chat)
+            except Problem as exc:
+                assert exc.status == 403
+            else:
+                raise AssertionError("paid or self-destructing media was accepted")
+
     asyncio.run(run())
 
 
@@ -195,6 +210,7 @@ def test_runtime_settings_persist_and_reconfigure(tmp_path):
         assert initial["api_id"] is None
         assert initial["api_hash_configured"] is False
         assert initial["workers"] == 2
+        assert initial["allow_protected"] is False
         assert initial["sources"] == {"api": "none", "workers": "env"}
 
         # Missing api_hash on first setup is rejected.
@@ -221,6 +237,13 @@ def test_runtime_settings_persist_and_reconfigure(tmp_path):
         assert updated.status_code == 200
         assert updated.json()["api_id"] == 123456
         assert updated.json()["workers"] == 1
+        assert tg.api_id == 123456
+
+        # Allowing protected content is persisted and applied to the Telegram client.
+        allowed = client.post("/api/settings", headers=POST, json={"allow_protected": True})
+        assert allowed.status_code == 200
+        assert allowed.json()["allow_protected"] is True
+        assert tg.allow_protected is True
 
     # Persisted settings survive restart.
     tg2 = Telegram(settings)
@@ -230,5 +253,7 @@ def test_runtime_settings_persist_and_reconfigure(tmp_path):
         reloaded = client2.get("/api/settings").json()
         assert reloaded["api_id"] == 123456
         assert reloaded["workers"] == 1
+        assert reloaded["allow_protected"] is True
         assert tg2.api_id == 123456
+        assert tg2.allow_protected is True
         assert client2.get("/api/telegram").json() == {"step": "phone"}

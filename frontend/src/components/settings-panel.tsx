@@ -10,6 +10,8 @@ import {
   IconLock,
   IconLogout,
   IconMoon,
+  IconShieldCheck,
+  IconShieldLock,
   IconSun,
 } from "@tabler/icons-react"
 import { toast } from "sonner"
@@ -82,6 +84,7 @@ export function SettingsPanel({
   const [apiError, setApiError] = useState<string | null>(null)
 
   const [savingWorkers, setSavingWorkers] = useState(false)
+  const [savingProtected, setSavingProtected] = useState(false)
   const [loggingOut, setLoggingOut] = useState(false)
 
   useEffect(() => {
@@ -155,6 +158,22 @@ export function SettingsPanel({
     }
   }
 
+  async function handleProtectedChange(value: string) {
+    if (!value || !settings) return
+    const nextProtected = value === "allow"
+    if (nextProtected === settings.allow_protected) return
+    setSavingProtected(true)
+    try {
+      const saved = await api.saveSettings({ allow_protected: nextProtected })
+      setSettings(saved)
+      toast.success(nextProtected ? "已允许下载受保护内容" : "已禁止下载受保护内容")
+    } catch (err) {
+      toast.error((err as Error).message)
+    } finally {
+      setSavingProtected(false)
+    }
+  }
+
   async function handleLogoutTelegram() {
     setLoggingOut(true)
     try {
@@ -178,7 +197,7 @@ export function SettingsPanel({
         <div className="flex flex-col gap-0.5">
           <h2 className="text-lg font-semibold tracking-tight text-foreground">设置</h2>
           <p className="text-sm text-muted-foreground">
-            在 WebUI 中管理 Telegram API 凭据、下载并发与会话安全，修改后实时生效。
+            在 WebUI 中管理 Telegram API 凭据、下载并发、受保护内容与会话安全，修改后实时生效。
           </p>
         </div>
       </div>
@@ -358,6 +377,54 @@ export function SettingsPanel({
                   {activeWorkerInfo && (
                     <p className="text-xs text-muted-foreground">{activeWorkerInfo.hint}。</p>
                   )}
+                </CardContent>
+              </Card>
+
+              <Card className="rounded-2xl shadow-none ring-1 ring-border/75">
+                <CardHeader className="px-6 pt-5 pb-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <span className="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                        {settings?.allow_protected ? (
+                          <IconShieldCheck className="size-4" />
+                        ) : (
+                          <IconShieldLock className="size-4" />
+                        )}
+                      </span>
+                      <div>
+                        <CardTitle className="text-sm font-semibold">受保护内容</CardTitle>
+                        <CardDescription className="text-xs">
+                          针对开启内容保护（禁止转发与保存）的频道或群组中的视频。
+                        </CardDescription>
+                      </div>
+                    </div>
+                    {savingProtected && <Spinner className="text-muted-foreground" />}
+                  </div>
+                </CardHeader>
+                <CardContent className="flex flex-col gap-3 px-6 pb-5">
+                  <ToggleGroup
+                    type="single"
+                    variant="outline"
+                    spacing={0}
+                    value={settings?.allow_protected ? "allow" : "block"}
+                    onValueChange={(value) => void handleProtectedChange(value)}
+                    disabled={savingProtected}
+                    className="w-full"
+                  >
+                    <ToggleGroupItem value="block" className="h-9 flex-1 gap-1.5 text-sm">
+                      <IconLock data-icon="inline-start" />
+                      禁止下载
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="allow" className="h-9 flex-1 gap-1.5 text-sm">
+                      <IconShieldCheck data-icon="inline-start" />
+                      允许下载
+                    </ToggleGroupItem>
+                  </ToggleGroup>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {settings?.allow_protected
+                      ? "允许下载受保护内容时，使用当前账号可读取的受保护视频均可加入队列。付费媒体和阅后即焚媒体仍然不可下载。"
+                      : "禁止下载受保护内容时，此类视频无法加入队列。仅下载自己有权保存的内容。"}
+                  </p>
                 </CardContent>
               </Card>
 

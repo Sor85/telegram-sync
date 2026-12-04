@@ -7,6 +7,7 @@ export type RuntimeSettings = {
   api_hash_configured: boolean
   api_hash_preview: string
   workers: number
+  allow_protected: boolean
   sources: {
     api: "webui" | "env" | "none"
     workers: "webui" | "env"
@@ -100,8 +101,12 @@ export const api = {
   unlock: (key: string) => post<{ authorized: boolean }>("/api/session/unlock", { key }),
   lock: () => post<{ authorized: boolean }>("/api/session/lock"),
   settings: () => request<RuntimeSettings>("/api/settings"),
-  saveSettings: (payload: { api_id?: string | number; api_hash?: string; workers?: number }) =>
-    post<SettingsSaveResult>("/api/settings", payload),
+  saveSettings: (payload: {
+    api_id?: string | number
+    api_hash?: string
+    workers?: number
+    allow_protected?: boolean
+  }) => post<SettingsSaveResult>("/api/settings", payload),
   telegram: () => request<TelegramStatus>("/api/telegram"),
   logoutTelegram: () => post<TelegramStatus>("/api/telegram/logout"),
   sendCode: (phone: string) => post<TelegramStatus>("/api/telegram/code", { phone }),
