@@ -95,15 +95,19 @@ export function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <TooltipProvider delayDuration={250}>
+      <TooltipProvider delayDuration={220}>
         {phase.kind === "loading" && (
           <CenteredScreen>
-            <Card className="rounded-2xl border-0 shadow-lg ring-1 ring-border/75">
-              <CardContent className="flex flex-col items-center gap-3 py-12">
-                <Spinner className="size-6 text-primary" />
-                <div className="flex flex-col items-center gap-0.5 text-center">
-                  <span className="text-sm font-medium">正在连接服务</span>
-                  <span className="text-xs text-muted-foreground">检查会话与 Telegram 状态</span>
+            <Card className="rounded-2xl border-0 bg-card/95 py-0 shadow-[0_20px_50px_-24px_rgba(15,23,42,0.16)] ring-1 ring-border/80 backdrop-blur-md">
+              <CardContent className="flex flex-col items-center gap-3.5 py-14">
+                <div className="flex size-11 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                  <Spinner className="size-5" />
+                </div>
+                <div className="flex flex-col items-center gap-1 text-center">
+                  <span className="text-sm font-medium text-foreground">正在连接服务</span>
+                  <span className="text-xs text-muted-foreground">
+                    检查浏览器会话与 Telegram 连接状态
+                  </span>
                 </div>
               </CardContent>
             </Card>
@@ -112,20 +116,22 @@ export function App() {
 
         {phase.kind === "error" && (
           <CenteredScreen>
-            <Card className="rounded-2xl border-0 shadow-lg ring-1 ring-border/75">
-              <CardHeader className="gap-1.5 px-6 pt-6">
-                <div className="mb-1 flex size-10 items-center justify-center rounded-xl bg-destructive/10 text-destructive">
-                  <IconAlertTriangle className="size-5" stroke={1.75} />
+            <Card className="rounded-2xl border-0 bg-card/95 py-0 shadow-[0_20px_50px_-24px_rgba(15,23,42,0.16)] ring-1 ring-border/80 backdrop-blur-md">
+              <CardHeader className="gap-2 px-7 pt-7 pb-2">
+                <div className="flex size-10 items-center justify-center rounded-xl bg-destructive/10 text-destructive">
+                  <IconAlertTriangle className="size-5" stroke={1.8} />
                 </div>
                 <CardTitle className="text-base font-semibold tracking-tight">服务暂不可用</CardTitle>
-                <CardDescription>未能从后端获取当前状态，请确认服务已启动且网络可达。</CardDescription>
+                <CardDescription className="text-xs leading-relaxed">
+                  未能从后端获取当前状态，确认服务已启动且网络可达后重试。
+                </CardDescription>
               </CardHeader>
-              <CardContent className="px-6">
-                <Alert variant="destructive">
+              <CardContent className="px-7 py-4">
+                <Alert variant="destructive" className="rounded-xl">
                   <AlertDescription>{phase.message}</AlertDescription>
                 </Alert>
               </CardContent>
-              <CardFooter className="bg-transparent px-6 pt-2 pb-6">
+              <CardFooter className="border-t border-border/60 bg-muted/25 px-7 py-4">
                 <Button onClick={() => void bootstrap()} className="h-10 w-full rounded-xl">
                   <IconRefresh data-icon="inline-start" />
                   重试连接
@@ -139,7 +145,9 @@ export function App() {
           <UnlockScreen key="setup" setupRequired onUnlocked={() => void bootstrap()} />
         )}
 
-        {phase.kind === "locked" && <UnlockScreen key="unlock" onUnlocked={() => void bootstrap()} />}
+        {phase.kind === "locked" && (
+          <UnlockScreen key="unlock" onUnlocked={() => void bootstrap()} />
+        )}
 
         {phase.kind === "telegram" && (
           <TelegramAuthScreen
@@ -152,7 +160,9 @@ export function App() {
         {phase.kind === "ready" && (
           <Workspace
             accountName={phase.account.name || "Telegram"}
-            accountAvatar={phase.account.avatar_version && api.telegramAvatarUrl(phase.account.avatar_version)}
+            accountAvatar={
+              phase.account.avatar_version && api.telegramAvatarUrl(phase.account.avatar_version)
+            }
             onLock={() => void handleLock()}
             onTelegramStatus={handleTelegramChange}
             onTelegramReset={() => void bootstrap()}

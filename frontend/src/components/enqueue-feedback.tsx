@@ -18,15 +18,27 @@ export function EnqueueFeedback({
   if (hasErrors) parts.push(`${result.errors.length} 项未能加入`)
 
   return (
-    <Alert variant={hasErrors && result.added === 0 ? "destructive" : "default"} className="relative pr-9">
-      {hasErrors && result.added === 0 ? <IconAlertCircle /> : <IconCircleCheck />}
-      <AlertTitle>{parts.join("，") || "没有可添加的任务"}</AlertTitle>
+    <Alert
+      variant={hasErrors && result.added === 0 ? "destructive" : "default"}
+      className="relative rounded-xl border-border/80 bg-card pr-10 shadow-xs"
+    >
+      {hasErrors && result.added === 0 ? (
+        <IconAlertCircle className="text-destructive" />
+      ) : (
+        <IconCircleCheck className="text-success" />
+      )}
+      <AlertTitle className="text-sm font-medium">
+        {parts.join("，") || "没有可添加的任务"}
+      </AlertTitle>
       {hasErrors && (
-        <AlertDescription className="mt-1 flex flex-col gap-1">
+        <AlertDescription className="mt-1.5 flex flex-col gap-1.5">
           {result.errors.map((item, idx) => (
-            <div key={`${item.entry ?? "notice"}-${idx}`} className="flex flex-wrap items-baseline gap-1.5 text-xs">
+            <div
+              key={`${item.entry ?? "notice"}-${idx}`}
+              className="flex flex-wrap items-baseline gap-1.5 text-xs"
+            >
               {item.entry && (
-                <span className="max-w-full truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                <span className="max-w-full truncate rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
                   {item.entry}
                 </span>
               )}
@@ -41,7 +53,7 @@ export function EnqueueFeedback({
         size="icon-xs"
         aria-label="关闭提示"
         onClick={onDismiss}
-        className="absolute top-2 right-2 text-muted-foreground"
+        className="absolute top-2.5 right-2.5 text-muted-foreground hover:text-foreground"
       >
         <IconX />
       </Button>

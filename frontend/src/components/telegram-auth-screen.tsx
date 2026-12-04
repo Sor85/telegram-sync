@@ -3,11 +3,15 @@ import {
   IconArrowLeft,
   IconArrowRight,
   IconCheck,
+  IconDeviceMobile,
   IconExternalLink,
   IconEye,
   IconEyeOff,
+  IconKey,
   IconLock,
+  IconMessageCode,
   IconSettings,
+  IconShieldLock,
 } from "@tabler/icons-react"
 import { AnimatePresence, motion } from "motion/react"
 import { toast } from "sonner"
@@ -31,11 +35,11 @@ import { cn } from "@/lib/utils"
 
 type WizardStep = Exclude<TelegramStep, "ready">
 
-const STEPS: { id: WizardStep; label: string }[] = [
-  { id: "unconfigured", label: "API 凭据" },
-  { id: "phone", label: "手机号" },
-  { id: "code", label: "验证码" },
-  { id: "password", label: "两步验证" },
+const STEPS: { id: WizardStep; label: string; icon: typeof IconKey }[] = [
+  { id: "unconfigured", label: "API 凭据", icon: IconKey },
+  { id: "phone", label: "手机号", icon: IconDeviceMobile },
+  { id: "code", label: "验证码", icon: IconMessageCode },
+  { id: "password", label: "两步验证", icon: IconShieldLock },
 ]
 
 export function TelegramAuthScreen({
@@ -59,8 +63,7 @@ export function TelegramAuthScreen({
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const activeStep: WizardStep =
-    editingApi ? "unconfigured" : (status.step as WizardStep)
+  const activeStep: WizardStep = editingApi ? "unconfigured" : (status.step as WizardStep)
 
   useEffect(() => {
     if (activeStep !== "unconfigured") return
@@ -186,43 +189,46 @@ export function TelegramAuthScreen({
   }
 
   const currentIndex = STEPS.findIndex((step) => step.id === activeStep)
+  const ActiveIcon = STEPS[currentIndex]?.icon ?? IconKey
 
   return (
-    <CenteredScreen actions={lockButton}>
-      <div className="mb-5 flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-2 px-1">
+    <CenteredScreen actions={lockButton} maxWidthClass="max-w-[500px]">
+      <div className="mb-5 rounded-2xl bg-card/85 px-4 py-3.5 ring-1 ring-border/80 backdrop-blur-sm">
+        <div className="flex items-center justify-between gap-2">
           {STEPS.map((step, index) => {
             const done = index < currentIndex
             const current = index === currentIndex
             return (
               <div key={step.id} className="flex flex-1 items-center gap-2 last:flex-none">
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-2">
                   <span
                     className={cn(
-                      "flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-medium transition-colors tabular-nums",
-                      current && "bg-primary text-primary-foreground",
-                      done && "bg-primary/15 text-primary",
+                      "flex size-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold transition-colors tabular-nums",
+                      current && "bg-primary text-primary-foreground shadow-xs",
+                      done && "bg-primary/14 text-primary",
                       !current && !done && "bg-muted text-muted-foreground"
                     )}
                   >
-                    {done ? <IconCheck className="size-3" /> : index + 1}
+                    {done ? <IconCheck className="size-3.5" stroke={2.4} /> : index + 1}
                   </span>
                   <span
                     className={cn(
                       "hidden text-xs sm:inline",
-                      current ? "font-medium text-foreground" : "text-muted-foreground"
+                      current ? "font-semibold text-foreground" : "text-muted-foreground"
                     )}
                   >
                     {step.label}
                   </span>
                 </div>
                 {index < STEPS.length - 1 && (
-                  <div
-                    className={cn(
-                      "h-px flex-1 transition-colors",
-                      done ? "bg-primary/40" : "bg-border"
-                    )}
-                  />
+                  <div className="relative h-0.5 flex-1 overflow-hidden rounded-full bg-border/80">
+                    <motion.div
+                      className="absolute inset-y-0 left-0 bg-primary"
+                      initial={false}
+                      animate={{ width: done ? "100%" : "0%" }}
+                      transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+                    />
+                  </div>
                 )}
               </div>
             )
@@ -230,15 +236,25 @@ export function TelegramAuthScreen({
         </div>
       </div>
 
-      <Card className="rounded-2xl border-0 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_16px_40px_-16px_rgba(0,0,0,0.12)] ring-1 ring-border/80 dark:shadow-[0_20px_50px_-20px_rgba(0,0,0,0.6)]">
-        <CardHeader className="gap-1.5 px-6 pt-6 pb-2">
-          <CardTitle className="text-base font-semibold tracking-tight">
-            {activeStep === "unconfigured" && "配置 Telegram API 凭据"}
-            {activeStep === "phone" && "登录 Telegram 账号"}
-            {activeStep === "code" && "输入登录验证码"}
-            {activeStep === "password" && "验证两步密码"}
-          </CardTitle>
-          <CardDescription>
+      <Card className="gap-0 rounded-2xl border-0 bg-card/95 py-0 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_20px_50px_-22px_rgba(15,23,42,0.16)] ring-1 ring-border/85 backdrop-blur-md dark:bg-card/90 dark:shadow-[0_24px_60px_-24px_rgba(0,0,0,0.68)]">
+        <CardHeader className="gap-2 px-7 pt-7 pb-1">
+          <div className="flex items-center gap-2.5">
+            <span className="flex size-9 items-center justify-center rounded-xl bg-primary/10 text-primary">
+              <ActiveIcon className="size-4.5" stroke={1.85} />
+            </span>
+            <div className="flex flex-col gap-0.5">
+              <CardTitle className="text-base font-semibold tracking-tight">
+                {activeStep === "unconfigured" && "配置 Telegram API 凭据"}
+                {activeStep === "phone" && "登录 Telegram 账号"}
+                {activeStep === "code" && "输入登录验证码"}
+                {activeStep === "password" && "验证两步密码"}
+              </CardTitle>
+              <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
+                步骤 {currentIndex + 1} / {STEPS.length}
+              </span>
+            </div>
+          </div>
+          <CardDescription className="text-xs leading-relaxed">
             {activeStep === "unconfigured" &&
               "在 my.telegram.org 的 API development tools 创建应用后填入凭据，保存至本地数据目录并立即生效。"}
             {activeStep === "phone" &&
@@ -260,14 +276,14 @@ export function TelegramAuthScreen({
               transition={{ duration: 0.18 }}
               onSubmit={handleSaveApi}
             >
-              <CardContent className="flex flex-col gap-4 px-6 py-4">
+              <CardContent className="flex flex-col gap-4 px-7 py-5">
                 {error && (
-                  <Alert variant="destructive">
+                  <Alert variant="destructive" className="rounded-xl">
                     <AlertDescription>{error}</AlertDescription>
                   </Alert>
                 )}
 
-                <FieldGroup>
+                <FieldGroup className="gap-4">
                   <Field data-invalid={Boolean(error) || undefined}>
                     <FieldLabel htmlFor="wizard-api-id">API ID</FieldLabel>
                     <Input
@@ -281,7 +297,7 @@ export function TelegramAuthScreen({
                       }}
                       autoFocus
                       placeholder="例如 12345678"
-                      className="h-10 rounded-xl font-mono text-sm"
+                      className="h-10 rounded-xl bg-background/70 font-mono text-sm"
                     />
                   </Field>
 
@@ -301,7 +317,7 @@ export function TelegramAuthScreen({
                             ? `已配置（${hashPreview}），留空保持不变`
                             : "32 位十六进制字符串"
                         }
-                        className="h-10 rounded-xl pr-10 font-mono text-sm"
+                        className="h-10 rounded-xl bg-background/70 pr-10 font-mono text-sm"
                       />
                       <Button
                         type="button"
@@ -309,12 +325,12 @@ export function TelegramAuthScreen({
                         size="icon-sm"
                         aria-label={hashVisible ? "隐藏 API Hash" : "显示 API Hash"}
                         onClick={() => setHashVisible((prev) => !prev)}
-                        className="absolute right-1.5 text-muted-foreground"
+                        className="absolute right-1.5 text-muted-foreground hover:text-foreground"
                       >
                         {hashVisible ? <IconEyeOff /> : <IconEye />}
                       </Button>
                     </div>
-                    <FieldDescription>
+                    <FieldDescription className="text-xs">
                       <a
                         href="https://my.telegram.org"
                         target="_blank"
@@ -329,7 +345,7 @@ export function TelegramAuthScreen({
                 </FieldGroup>
               </CardContent>
 
-              <CardFooter className="gap-2 bg-transparent px-6 pt-2 pb-6">
+              <CardFooter className="gap-2.5 border-t border-border/60 bg-muted/25 px-7 py-4">
                 {editingApi && status.step !== "unconfigured" && (
                   <Button
                     type="button"
@@ -365,9 +381,9 @@ export function TelegramAuthScreen({
               transition={{ duration: 0.18 }}
               onSubmit={handleSendCode}
             >
-              <CardContent className="flex flex-col gap-4 px-6 py-4">
+              <CardContent className="flex flex-col gap-4 px-7 py-5">
                 {error && (
-                  <Alert variant="destructive">
+                  <Alert variant="destructive" className="rounded-xl">
                     <AlertDescription>{error}</AlertDescription>
                   </Alert>
                 )}
@@ -387,13 +403,15 @@ export function TelegramAuthScreen({
                       autoFocus
                       placeholder="+8613800000000"
                       aria-invalid={Boolean(error) || undefined}
-                      className="h-10 rounded-xl font-mono text-sm"
+                      className="h-10 rounded-xl bg-background/70 font-mono text-sm"
                     />
-                    <FieldDescription>必须以 + 和国际区号开头，不含空格或连字符。</FieldDescription>
+                    <FieldDescription className="text-xs">
+                      必须以 + 和国际区号开头，不含空格或连字符。
+                    </FieldDescription>
                   </Field>
                 </FieldGroup>
               </CardContent>
-              <CardFooter className="gap-2 bg-transparent px-6 pt-2 pb-6">
+              <CardFooter className="gap-2.5 border-t border-border/60 bg-muted/25 px-7 py-4">
                 <Button
                   type="button"
                   variant="outline"
@@ -428,9 +446,9 @@ export function TelegramAuthScreen({
               transition={{ duration: 0.18 }}
               onSubmit={handleSignIn}
             >
-              <CardContent className="flex flex-col gap-4 px-6 py-4">
+              <CardContent className="flex flex-col gap-4 px-7 py-5">
                 {error && (
-                  <Alert variant="destructive">
+                  <Alert variant="destructive" className="rounded-xl">
                     <AlertDescription>{error}</AlertDescription>
                   </Alert>
                 )}
@@ -450,15 +468,15 @@ export function TelegramAuthScreen({
                       autoFocus
                       placeholder="输入收到的验证码"
                       aria-invalid={Boolean(error) || undefined}
-                      className="h-11 rounded-xl font-mono text-base tracking-[0.28em]"
+                      className="h-12 rounded-xl bg-background/70 text-center font-mono text-lg tracking-[0.32em]"
                     />
-                    <FieldDescription>
+                    <FieldDescription className="text-xs">
                       验证码超时后可返回上一步重新获取。
                     </FieldDescription>
                   </Field>
                 </FieldGroup>
               </CardContent>
-              <CardFooter className="gap-2 bg-transparent px-6 pt-2 pb-6">
+              <CardFooter className="gap-2.5 border-t border-border/60 bg-muted/25 px-7 py-4">
                 <Button
                   type="button"
                   variant="outline"
@@ -492,9 +510,9 @@ export function TelegramAuthScreen({
               transition={{ duration: 0.18 }}
               onSubmit={handlePassword}
             >
-              <CardContent className="flex flex-col gap-4 px-6 py-4">
+              <CardContent className="flex flex-col gap-4 px-7 py-5">
                 {error && (
-                  <Alert variant="destructive">
+                  <Alert variant="destructive" className="rounded-xl">
                     <AlertDescription>{error}</AlertDescription>
                   </Alert>
                 )}
@@ -513,13 +531,15 @@ export function TelegramAuthScreen({
                       autoFocus
                       placeholder="输入 Telegram 云端密码"
                       aria-invalid={Boolean(error) || undefined}
-                      className="h-10 rounded-xl"
+                      className="h-10 rounded-xl bg-background/70"
                     />
-                    <FieldDescription>密码仅用于当次验证，不会被保存。</FieldDescription>
+                    <FieldDescription className="text-xs">
+                      密码仅用于当次验证，不会被保存。
+                    </FieldDescription>
                   </Field>
                 </FieldGroup>
               </CardContent>
-              <CardFooter className="gap-2 bg-transparent px-6 pt-2 pb-6">
+              <CardFooter className="gap-2.5 border-t border-border/60 bg-muted/25 px-7 py-4">
                 <Button
                   type="button"
                   variant="outline"

@@ -12,19 +12,24 @@ import {
   IconPhoto,
   IconRefresh,
   IconRotateClockwise,
+  IconSearch,
+  IconX,
 } from "@tabler/icons-react"
 import { toast } from "sonner"
 
+import type { ViewKey } from "@/components/workspace"
 import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Empty,
+  EmptyContent,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
-import { Progress } from "@/components/ui/progress"
+import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
@@ -40,7 +45,11 @@ import {
 } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
-const KIND_ICONS = { video: IconMovie, photo: IconPhoto, file: IconFile }
+const KIND_STYLES = {
+  video: { icon: IconMovie, tile: "bg-kind-video/12 text-kind-video" },
+  photo: { icon: IconPhoto, tile: "bg-kind-photo/12 text-kind-photo" },
+  file: { icon: IconFile, tile: "bg-kind-file/12 text-kind-file" },
+}
 
 type FilterKey = "all" | JobStatus
 
@@ -57,46 +66,29 @@ const EMPTY_COUNTS: Record<JobStatus, number> = {
   failed: 0,
 }
 
-const STAT_CARDS: {
-  key: JobStatus
+const FILTER_TABS: {
+  key: FilterKey
   label: string
-  dotClass: string
-  activeRing: string
+  dotClass?: string
+  barClass?: string
 }[] = [
-  {
-    key: "downloading",
-    label: "下载中",
-    dotClass: "bg-primary",
-    activeRing: "ring-primary/50 bg-primary/[0.04]",
-  },
-  {
-    key: "queued",
-    label: "排队中",
-    dotClass: "bg-warning",
-    activeRing: "ring-warning/50 bg-warning/[0.05]",
-  },
-  {
-    key: "complete",
-    label: "已完成",
-    dotClass: "bg-success",
-    activeRing: "ring-success/50 bg-success/[0.05]",
-  },
-  {
-    key: "failed",
-    label: "失败",
-    dotClass: "bg-destructive",
-    activeRing: "ring-destructive/45 bg-destructive/[0.04]",
-  },
+  { key: "all", label: "全部" },
+  { key: "downloading", label: "下载中", dotClass: "bg-primary", barClass: "bg-primary" },
+  { key: "queued", label: "排队中", dotClass: "bg-warning", barClass: "bg-warning" },
+  { key: "complete", label: "已完成", dotClass: "bg-success", barClass: "bg-success" },
+  { key: "failed", label: "失败", dotClass: "bg-destructive", barClass: "bg-destructive" },
 ]
 
 export function QueuePanel({
   refreshToken,
   onCountsChange,
   onTelegramReset,
+  onNavigate,
 }: {
   refreshToken: number
   onCountsChange?: (counts: Record<JobStatus, number>) => void
   onTelegramReset: () => void
+  onNavigate?: (view: ViewKey) => void
 }) {
   const visible = usePageVisible()
   const [jobs, setJobs] = useState<Job[]>([])
@@ -104,6 +96,7 @@ export function QueuePanel({
   const [hasMore, setHasMore] = useState(false)
   const [page, setPage] = useState(1)
   const [filter, setFilter] = useState<FilterKey>("all")
+  const [query, setQuery] = useState("")
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
@@ -283,11 +276,23 @@ export function QueuePanel({
   }
 
   const totalCount = counts.queued + counts.downloading + counts.complete + counts.failed
-
-  const visibleJobs = useMemo(
-    () => (filter === "all" ? jobs : jobs.filter((job) => job.status === filter)),
-    [filter, jobs]
+  const aggregateSpeed = useMemo(
+    () => Object.values(speeds).reduce((sum, value) => sum + value, 0),
+    [speeds]
   )
+
+  const visibleJobs = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return jobs.filter((job) => {
+      if (filter !== "all" && job.status !== filter) return false
+      if (!q) return true
+      return (
+        job.filename.toLowerCase().includes(q) ||
+        job.caption.toLowerCase().includes(q) ||
+        job.source.toLowerCase().includes(q)
+      )
+    })
+  }, [filter, jobs, query])
 
   const activeDownloading = useMemo(
     () => visibleJobs.filter((job) => job.status === "downloading"),
@@ -298,28 +303,38 @@ export function QueuePanel({
     [visibleJobs]
   )
 
+  const hasFilterOrQuery = filter !== "all" || query.trim().length > 0
+
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b px-6 py-5">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border/75 bg-card/65 px-6 py-4 backdrop-blur-sm">
         <div className="flex flex-col gap-0.5">
-          <div className="flex items-center gap-2.5">
-            <h2 className="text-lg font-semibold tracking-tight text-foreground">下载队列</h2>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-lg font-semibold tracking-tight text-foreground">传输队列</h1>
             {hasActive && (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-medium text-primary">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/12 px-2.5 py-0.5 text-xs font-medium text-primary tabular-nums">
                 <span className="size-1.5 animate-pulse rounded-full bg-primary" />
                 正在同步
+                {aggregateSpeed > 0 && ` · ${formatBytes(aggregateSpeed)}/s`}
               </span>
             )}
           </div>
-          <p className="text-sm text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             共 {totalCount} 条记录，按账号与文件 ID 自动去重。
           </p>
         </div>
 
         <div className="flex items-center gap-2">
-          {filter !== "all" && (
-            <Button type="button" variant="ghost" size="sm" onClick={() => setFilter("all")}>
-              显示全部
+          {onNavigate && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => onNavigate("links")}
+              className="text-muted-foreground hover:text-foreground"
+            >
+              <IconLink data-icon="inline-start" />
+              解析链接
             </Button>
           )}
           <Button
@@ -337,44 +352,97 @@ export function QueuePanel({
             刷新
           </Button>
         </div>
-      </div>
+      </header>
 
       <ScrollArea className="min-h-0 flex-1">
-        <div className="mx-auto flex w-full max-w-4xl flex-col gap-5 px-6 py-6 pr-7">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            {STAT_CARDS.map((card) => {
-              const value = counts[card.key]
-              const active = filter === card.key
-              return (
-                <button
-                  key={card.key}
-                  type="button"
-                  onClick={() => setFilter((prev) => (prev === card.key ? "all" : card.key))}
-                  className={cn(
-                    "flex flex-col gap-1.5 rounded-2xl bg-card px-4 py-3.5 text-left ring-1 ring-border/75 transition-all hover:ring-foreground/20",
-                    active && card.activeRing
-                  )}
-                >
-                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                    <span
-                      className={cn(
-                        "size-2 rounded-full",
-                        card.dotClass,
-                        card.key === "downloading" && value > 0 && "animate-pulse"
-                      )}
+        <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 px-6 py-5 pr-7">
+          <section className="overflow-hidden rounded-2xl bg-card shadow-[0_1px_2px_rgba(0,0,0,0.03)] ring-1 ring-border/80">
+            {totalCount > 0 && (
+              <div className="flex h-1 w-full overflow-hidden bg-muted/60">
+                {(["downloading", "queued", "complete", "failed"] as JobStatus[]).map((status) => {
+                  const value = counts[status]
+                  if (value <= 0) return null
+                  const tab = FILTER_TABS.find((item) => item.key === status)
+                  return (
+                    <div
+                      key={status}
+                      className={cn("h-full transition-all duration-300", tab?.barClass)}
+                      style={{ width: `${(value / totalCount) * 100}%` }}
                     />
-                    <span>{card.label}</span>
-                  </div>
-                  <span className="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
-                    {value}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
+                  )
+                })}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 p-3.5">
+              <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="任务状态筛选">
+                {FILTER_TABS.map((tab) => {
+                  const count = tab.key === "all" ? totalCount : counts[tab.key]
+                  const active = filter === tab.key
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setFilter(tab.key)}
+                      className={cn(
+                        "inline-flex h-8 items-center gap-2 rounded-xl px-3 text-xs transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        active
+                          ? "bg-foreground text-background shadow-xs dark:bg-primary dark:text-primary-foreground"
+                          : "bg-muted/55 text-muted-foreground hover:bg-muted hover:text-foreground"
+                      )}
+                    >
+                      {tab.dotClass && (
+                        <span
+                          className={cn(
+                            "size-1.5 rounded-full",
+                            active ? "bg-current" : tab.dotClass,
+                            tab.key === "downloading" && count > 0 && "animate-pulse"
+                          )}
+                        />
+                      )}
+                      <span className="font-medium">{tab.label}</span>
+                      <span
+                        className={cn(
+                          "font-mono text-[11px] tabular-nums",
+                          active ? "opacity-85" : "text-muted-foreground/85"
+                        )}
+                      >
+                        {count}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+
+              <div className="relative w-full sm:w-56">
+                <IconSearch className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="筛选已加载记录"
+                  aria-label="筛选已加载记录"
+                  className="h-8 rounded-xl bg-background/70 pr-7 pl-8 text-xs"
+                />
+                {query && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label="清空搜索"
+                    onClick={() => setQuery("")}
+                    className="absolute top-1/2 right-1 -translate-y-1/2 text-muted-foreground"
+                  >
+                    <IconX />
+                  </Button>
+                )}
+              </div>
+            </div>
+          </section>
 
           {error && (
-            <Alert variant="destructive">
+            <Alert variant="destructive" className="rounded-xl">
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
@@ -382,7 +450,10 @@ export function QueuePanel({
           {loading ? (
             <div className="flex flex-col gap-3">
               {Array.from({ length: 4 }).map((_, index) => (
-                <div key={index} className="flex items-center gap-4 rounded-2xl bg-card p-4 ring-1 ring-border/60">
+                <div
+                  key={index}
+                  className="flex items-center gap-4 rounded-2xl bg-card p-4 ring-1 ring-border/70"
+                >
                   <Skeleton className="size-10 rounded-xl" />
                   <div className="flex flex-1 flex-col gap-2">
                     <Skeleton className="h-4 w-2/5" />
@@ -393,116 +464,177 @@ export function QueuePanel({
               ))}
             </div>
           ) : visibleJobs.length === 0 ? (
-            <Empty className="min-h-72 rounded-2xl border border-dashed bg-muted/20">
+            <Empty className="min-h-72 rounded-2xl border border-dashed border-border bg-card/60">
               <EmptyHeader>
                 <EmptyMedia variant="icon">
                   <IconInbox />
                 </EmptyMedia>
                 <EmptyTitle>
-                  {filter === "all" ? "队列暂无任务" : "当前状态下没有任务"}
+                  {hasFilterOrQuery ? "当前筛选条件下没有任务" : "队列暂无任务"}
                 </EmptyTitle>
                 <EmptyDescription>
-                  {filter === "all"
-                    ? "前往左侧「收藏夹」或「链接解析」选择文件并加入队列。"
-                    : "点击上方统计卡片取消筛选，可查看全部记录。"}
+                  {hasFilterOrQuery
+                    ? "重置状态筛选或关键词可恢复全部已加载记录。"
+                    : "在「收藏夹」勾选附件或前往「链接解析」提交链接即可开始下载。"}
                 </EmptyDescription>
               </EmptyHeader>
+              <EmptyContent>
+                {hasFilterOrQuery ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setFilter("all")
+                      setQuery("")
+                    }}
+                  >
+                    显示全部
+                  </Button>
+                ) : (
+                  onNavigate && (
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      <Button type="button" size="sm" onClick={() => onNavigate("saved")}>
+                        <IconBookmark data-icon="inline-start" />
+                        浏览收藏夹
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => onNavigate("links")}
+                      >
+                        <IconLink data-icon="inline-start" />
+                        解析链接
+                      </Button>
+                    </div>
+                  )
+                )}
+              </EmptyContent>
             </Empty>
           ) : (
             <>
               {activeDownloading.length > 0 && (
-                <div className="flex flex-col gap-3">
-                  <span className="text-xs font-medium tracking-wide text-muted-foreground">
-                    正在传输
-                  </span>
-                  {activeDownloading.map((job) => {
-                    const percent =
-                      job.size > 0 ? Math.min(100, Math.round((job.bytes / job.size) * 100)) : 0
-                    const speed = speeds[job.id] ?? 0
-                    const KindIcon = KIND_ICONS[fileKind(job.filename)]
-                    const eta =
-                      speed > 0 && job.size > job.bytes
-                        ? formatDuration((job.size - job.bytes) / speed)
-                        : ""
+                <section className="flex flex-col gap-3">
+                  <div className="flex items-center justify-between px-0.5">
+                    <span className="text-[11px] font-medium tracking-[0.06em] text-muted-foreground">
+                      正在传输（{activeDownloading.length}）
+                    </span>
+                    {aggregateSpeed > 0 && (
+                      <span className="font-mono text-xs font-medium text-primary tabular-nums">
+                        总速率 {formatBytes(aggregateSpeed)}/s
+                      </span>
+                    )}
+                  </div>
 
-                    return (
-                      <div
-                        key={job.id}
-                        className="flex flex-col gap-3 rounded-2xl bg-gradient-to-br from-primary/[0.06] via-card to-card p-4 ring-1 ring-primary/30"
-                      >
-                        <div className="flex items-start justify-between gap-4">
-                          <div className="flex min-w-0 items-center gap-3">
-                            <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/12 text-primary">
-                              <KindIcon className="size-5" stroke={1.75} />
-                            </div>
-                            <div className="flex min-w-0 flex-col gap-0.5">
-                              <span
-                                title={job.filename}
-                                className="truncate text-sm font-medium text-foreground"
+                  <div className="grid gap-3 md:grid-cols-2">
+                    {activeDownloading.map((job) => {
+                      const percent =
+                        job.size > 0 ? Math.min(100, Math.round((job.bytes / job.size) * 100)) : 0
+                      const speed = speeds[job.id] ?? 0
+                      const kindStyle = KIND_STYLES[fileKind(job.filename)]
+                      const KindIcon = kindStyle.icon
+                      const eta =
+                        speed > 0 && job.size > job.bytes
+                          ? formatDuration((job.size - job.bytes) / speed)
+                          : ""
+
+                      return (
+                        <div
+                          key={job.id}
+                          className="relative flex flex-col gap-3.5 overflow-hidden rounded-2xl bg-gradient-to-br from-primary/[0.06] via-card to-card p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)] ring-1 ring-primary/30"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex min-w-0 items-center gap-3">
+                              <div
+                                className={cn(
+                                  "flex size-10 shrink-0 items-center justify-center rounded-xl",
+                                  kindStyle.tile
+                                )}
                               >
-                                {job.filename}
-                              </span>
-                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-                                <span className="font-mono">{fileExtension(job.filename)}</span>
-                                <span>·</span>
-                                <span className="inline-flex max-w-[220px] items-center gap-1 truncate">
-                                  {job.source === "saved" ? (
-                                    <>
-                                      <IconBookmark className="size-3.5 shrink-0" />
-                                      收藏夹
-                                    </>
-                                  ) : (
-                                    <>
-                                      <IconLink className="size-3.5 shrink-0" />
-                                      <span className="truncate font-mono text-[11px]">
-                                        {shortLink(job.source)}
-                                      </span>
-                                    </>
-                                  )}
-                                </span>
+                                <KindIcon className="size-5" stroke={1.8} />
                               </div>
+                              <div className="flex min-w-0 flex-col gap-0.5">
+                                <span
+                                  title={job.filename}
+                                  className="truncate text-sm font-medium text-foreground"
+                                >
+                                  {job.filename}
+                                </span>
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+                                  <span className="rounded bg-muted px-1.5 py-px font-mono text-[10.5px] text-foreground/80">
+                                    {fileExtension(job.filename)}
+                                  </span>
+                                  <span className="inline-flex max-w-[200px] items-center gap-1 truncate">
+                                    {job.source === "saved" ? (
+                                      <>
+                                        <IconBookmark className="size-3.5 shrink-0" />
+                                        收藏夹
+                                      </>
+                                    ) : (
+                                      <>
+                                        <IconLink className="size-3.5 shrink-0" />
+                                        <span className="truncate font-mono text-[11px]">
+                                          {shortLink(job.source)}
+                                        </span>
+                                      </>
+                                    )}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+
+                            <span className="shrink-0 font-mono text-lg font-semibold tracking-tight text-primary tabular-nums">
+                              {percent}%
+                            </span>
+                          </div>
+
+                          <div className="relative h-2 w-full overflow-hidden rounded-full bg-primary/12">
+                            <div
+                              className="relative h-full overflow-hidden rounded-full bg-primary transition-[width] duration-300"
+                              style={{ width: `${percent}%` }}
+                            >
+                              <div className="transfer-sheen absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/35 to-transparent" />
                             </div>
                           </div>
 
-                          <span className="shrink-0 text-lg font-semibold tracking-tight text-primary tabular-nums">
-                            {percent}%
-                          </span>
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground tabular-nums">
+                            <span>
+                              {formatBytes(job.bytes)} / {formatBytes(job.size)}
+                            </span>
+                            <span className="flex items-center gap-2.5">
+                              {speed > 0 && (
+                                <span className="rounded-md bg-primary/10 px-1.5 py-0.5 font-mono text-[11px] font-medium text-primary">
+                                  {formatBytes(speed)}/s
+                                </span>
+                              )}
+                              {eta && <span>剩余约 {eta}</span>}
+                            </span>
+                          </div>
                         </div>
-
-                        <Progress value={percent} className="h-1.5" />
-
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground tabular-nums">
-                          <span>
-                            {formatBytes(job.bytes)} / {formatBytes(job.size)}
-                          </span>
-                          <span className="flex items-center gap-3">
-                            {speed > 0 && (
-                              <span className="font-medium text-foreground">
-                                {formatBytes(speed)}/s
-                              </span>
-                            )}
-                            {eta && <span>剩余约 {eta}</span>}
-                          </span>
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
+                      )
+                    })}
+                  </div>
+                </section>
               )}
 
               {otherJobs.length > 0 && (
-                <div className="flex flex-col gap-2">
-                  {activeDownloading.length > 0 && (
-                    <span className="mt-1 text-xs font-medium tracking-wide text-muted-foreground">
-                      任务列表
+                <section className="flex flex-col gap-2.5">
+                  <div className="flex items-center justify-between px-0.5">
+                    <span className="text-[11px] font-medium tracking-[0.06em] text-muted-foreground">
+                      {activeDownloading.length > 0 ? "队列与历史记录" : "任务列表"}
                     </span>
-                  )}
-                  <div className="flex flex-col overflow-hidden rounded-2xl bg-card ring-1 ring-border/75">
+                    <span className="text-[11px] text-muted-foreground tabular-nums">
+                      显示 {otherJobs.length} 条
+                    </span>
+                  </div>
+
+                  <div className="flex flex-col overflow-hidden rounded-2xl bg-card shadow-[0_1px_2px_rgba(0,0,0,0.03)] ring-1 ring-border/80">
                     {otherJobs.map((job, idx) => (
                       <div
                         key={job.id}
                         className={cn(
-                          "flex flex-col gap-2 px-4 py-3.5 transition-colors hover:bg-muted/35",
+                          "flex flex-col gap-2 px-4 py-3.5 transition-colors hover:bg-muted/30",
                           idx > 0 && "border-t border-border/60"
                         )}
                       >
@@ -510,54 +642,72 @@ export function QueuePanel({
                           <div className="flex min-w-0 flex-1 items-center gap-3.5">
                             <div
                               className={cn(
-                                "flex size-9 shrink-0 items-center justify-center rounded-xl text-[10px] font-semibold tracking-wider",
+                                "flex size-9 shrink-0 items-center justify-center rounded-xl",
                                 job.status === "complete" && "bg-success/12 text-success",
-                                job.status === "queued" && "bg-muted text-muted-foreground",
-                                job.status === "failed" && "bg-destructive/10 text-destructive"
+                                job.status === "queued" && "bg-warning/14 text-warning",
+                                job.status === "failed" && "bg-destructive/12 text-destructive"
                               )}
                             >
-                              {job.status === "complete" && <IconCircleCheck className="size-4" />}
-                              {job.status === "queued" && <IconClock className="size-4" />}
-                              {job.status === "failed" && <IconAlertCircle className="size-4" />}
+                              {job.status === "complete" && <IconCircleCheck className="size-[18px]" />}
+                              {job.status === "queued" && <IconClock className="size-[18px]" />}
+                              {job.status === "failed" && <IconAlertCircle className="size-[18px]" />}
                             </div>
 
-                            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                              <span
-                                title={job.filename}
-                                className="truncate text-sm font-medium text-foreground"
-                              >
-                                {job.filename}
-                              </span>
+                            <div className="flex min-w-0 flex-1 flex-col gap-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span
+                                  title={job.filename}
+                                  className="truncate text-sm font-medium text-foreground"
+                                >
+                                  {job.filename}
+                                </span>
+                                {job.status === "complete" && job.result && (
+                                  <Badge
+                                    variant="secondary"
+                                    className="h-4.5 rounded-md px-1.5 text-[10.5px] font-normal text-muted-foreground"
+                                  >
+                                    {job.result === "existing" ? "本地已存在" : "内容重复，已复用"}
+                                  </Badge>
+                                )}
+                              </div>
+
                               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-                                <span className="font-mono text-[11px]">
+                                <span className="rounded bg-muted px-1.5 py-px font-mono text-[10.5px] text-foreground/80">
                                   {fileExtension(job.filename)}
                                 </span>
-                                <span>·</span>
                                 <span className="tabular-nums">{formatBytes(job.size)}</span>
-                                <span>·</span>
-                                <span className="inline-flex max-w-[210px] items-center gap-1 truncate">
-                                  {job.source === "saved" ? "收藏夹" : shortLink(job.source)}
+                                <span className="opacity-40">·</span>
+                                <span className="inline-flex max-w-[220px] items-center gap-1 truncate">
+                                  {job.source === "saved" ? (
+                                    <>
+                                      <IconBookmark className="size-3 shrink-0" />
+                                      收藏夹
+                                    </>
+                                  ) : (
+                                    <>
+                                      <IconLink className="size-3 shrink-0" />
+                                      <span className="truncate font-mono text-[11px]">
+                                        {shortLink(job.source)}
+                                      </span>
+                                    </>
+                                  )}
                                 </span>
-                                <span>·</span>
+                                <span className="opacity-40">·</span>
                                 <span className="tabular-nums">
                                   {formatDate(new Date(job.created * 1000))}
                                 </span>
-                                {job.status === "complete" && job.result && (
-                                  <>
-                                    <span>·</span>
-                                    <span>{job.result === "existing" ? "本地已存在" : "内容重复，已复用"}</span>
-                                  </>
-                                )}
                               </div>
                             </div>
                           </div>
 
                           <div className="flex shrink-0 items-center gap-2">
                             {job.status === "queued" && (
-                              <span className="text-xs text-muted-foreground">等待中</span>
+                              <Badge variant="outline" className="font-normal text-muted-foreground">
+                                等待中
+                              </Badge>
                             )}
                             {job.status === "complete" && (
-                              <Button asChild variant="outline" size="sm">
+                              <Button asChild variant="outline" size="sm" className="rounded-lg">
                                 <a href={api.fileUrl(job.id)} download={job.filename}>
                                   <IconDownload data-icon="inline-start" />
                                   下载
@@ -569,6 +719,7 @@ export function QueuePanel({
                                 type="button"
                                 variant="outline"
                                 size="sm"
+                                className="rounded-lg"
                                 disabled={retryingId === job.id}
                                 onClick={() => void handleRetry(job)}
                               >
@@ -590,22 +741,23 @@ export function QueuePanel({
                         )}
 
                         {job.status === "failed" && job.error && (
-                          <div className="ml-[50px] rounded-lg bg-destructive/8 px-3 py-1.5 text-xs text-destructive">
+                          <div className="ml-[50px] rounded-xl bg-destructive/8 px-3 py-2 text-xs text-destructive ring-1 ring-destructive/15">
                             {job.error}
                           </div>
                         )}
                       </div>
                     ))}
                   </div>
-                </div>
+                </section>
               )}
 
               {hasMore && (
-                <div className="flex justify-center pt-1">
+                <div className="flex justify-center pt-1 pb-2">
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
+                    className="rounded-xl"
                     disabled={loadingMore}
                     onClick={() => void loadMore()}
                   >

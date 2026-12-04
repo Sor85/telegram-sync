@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react"
 import {
+  IconArrowRight,
   IconCheck,
+  IconClockPlay,
   IconCpu,
   IconDeviceDesktop,
   IconExternalLink,
@@ -10,6 +12,7 @@ import {
   IconLock,
   IconLogout,
   IconMoon,
+  IconPalette,
   IconShieldCheck,
   IconShieldLock,
   IconSun,
@@ -17,7 +20,6 @@ import {
 import { toast } from "sonner"
 
 import { AccountAvatar } from "@/components/account-avatar"
-import { SyncCard } from "@/components/sync-card"
 import { useTheme } from "@/components/theme-provider"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
@@ -41,20 +43,51 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { Switch } from "@/components/ui/switch"
 import { api, type RuntimeSettings, type TelegramStatus } from "@/lib/api"
+import { cn } from "@/lib/utils"
 
 const WORKER_OPTIONS = [
-  { value: "1", label: "1 路", hint: "单任务顺序下载，最省带宽" },
-  { value: "2", label: "2 路", hint: "默认均衡档位，兼顾速度与限流" },
-  { value: "3", label: "3 路", hint: "较高吞吐，适合稳定网络" },
-  { value: "4", label: "4 路", hint: "最高并发，密集下载可能触发限流" },
+  { value: 1, label: "1 路", tag: "低占用", hint: "单任务顺序下载，最省带宽" },
+  { value: 2, label: "2 路", tag: "推荐", hint: "默认均衡档位，兼顾速度与限流" },
+  { value: 3, label: "3 路", tag: "高速", hint: "较高吞吐，适合稳定网络" },
+  { value: 4, label: "4 路", tag: "极限", hint: "最高并发，密集下载可能触发限流" },
+]
+
+const THEME_OPTIONS = [
+  {
+    value: "light" as const,
+    label: "浅色",
+    icon: IconSun,
+    surface: "bg-[#f8f9fb] border-[#e5e7eb]",
+    bar: "bg-white border-[#e5e7eb]",
+    accent: "bg-[#2481cc]",
+    line: "bg-[#d1d5db]",
+  },
+  {
+    value: "dark" as const,
+    label: "深色",
+    icon: IconMoon,
+    surface: "bg-[#151821] border-[#2a2f3d]",
+    bar: "bg-[#1d2230] border-[#2a2f3d]",
+    accent: "bg-[#4aa8ff]",
+    line: "bg-[#3b4254]",
+  },
+  {
+    value: "system" as const,
+    label: "跟随系统",
+    icon: IconDeviceDesktop,
+    surface: "bg-gradient-to-r from-[#f8f9fb] from-50% to-[#151821] to-50% border-border",
+    bar: "bg-gradient-to-r from-white from-50% to-[#1d2230] to-50% border-border",
+    accent: "bg-[#2481cc]",
+    line: "bg-[#94a3b8]",
+  },
 ]
 
 export function SettingsPanel({
@@ -62,13 +95,13 @@ export function SettingsPanel({
   accountAvatar,
   onLock,
   onTelegramStatus,
-  onViewQueue,
+  onOpenSync,
 }: {
   accountName: string
   accountAvatar?: string
   onLock: () => void
   onTelegramStatus: (next: TelegramStatus) => void
-  onViewQueue: () => void
+  onOpenSync?: () => void
 }) {
   const { theme, setTheme } = useTheme()
   const [settings, setSettings] = useState<RuntimeSettings | null>(null)
@@ -140,10 +173,8 @@ export function SettingsPanel({
     }
   }
 
-  async function handleWorkersChange(value: string) {
-    if (!value || !settings) return
-    const nextWorkers = Number(value)
-    if (nextWorkers === settings.workers) return
+  async function handleWorkersChange(nextWorkers: number) {
+    if (!settings || nextWorkers === settings.workers) return
     setSavingWorkers(true)
     try {
       const saved = await api.saveSettings({ workers: nextWorkers })
@@ -156,10 +187,8 @@ export function SettingsPanel({
     }
   }
 
-  async function handleProtectedChange(value: string) {
-    if (!value || !settings) return
-    const nextProtected = value === "allow"
-    if (nextProtected === settings.allow_protected) return
+  async function handleProtectedChange(nextProtected: boolean) {
+    if (!settings || nextProtected === settings.allow_protected) return
     setSavingProtected(true)
     try {
       const saved = await api.saveSettings({ allow_protected: nextProtected })
@@ -185,297 +214,56 @@ export function SettingsPanel({
     }
   }
 
-  const activeWorkerInfo = WORKER_OPTIONS.find(
-    (item) => Number(item.value) === (settings?.workers ?? 2)
-  )
-
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="flex shrink-0 items-center justify-between gap-4 border-b px-6 py-5">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border/75 bg-card/65 px-6 py-4 backdrop-blur-sm">
         <div className="flex flex-col gap-0.5">
-          <h2 className="text-lg font-semibold tracking-tight text-foreground">设置</h2>
-          <p className="text-sm text-muted-foreground">
-            管理收藏夹同步、Telegram API 凭据、下载并发、受保护内容与会话安全，修改后实时生效。
+          <h1 className="text-lg font-semibold tracking-tight text-foreground">设置</h1>
+          <p className="text-xs text-muted-foreground">
+            管理账号安全、Telegram API 凭据、下载引擎并发、受保护内容与界面外观，修改后实时生效。
           </p>
         </div>
-      </div>
+
+        {onOpenSync && (
+          <Button type="button" variant="outline" size="sm" onClick={onOpenSync}>
+            <IconClockPlay data-icon="inline-start" />
+            收藏夹自动同步
+            <IconArrowRight data-icon="inline-end" />
+          </Button>
+        )}
+      </header>
 
       <ScrollArea className="min-h-0 flex-1">
-        <div className="mx-auto flex w-full max-w-2xl flex-col gap-5 px-6 py-6 pr-7">
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-6 py-5 pr-7">
           {loadError && (
-            <Alert variant="destructive">
+            <Alert variant="destructive" className="rounded-xl">
               <AlertDescription>{loadError}</AlertDescription>
             </Alert>
           )}
 
           {loading ? (
             <div className="flex flex-col gap-4">
-              <Skeleton className="h-56 w-full rounded-2xl" />
-              <Skeleton className="h-36 w-full rounded-2xl" />
               <Skeleton className="h-44 w-full rounded-2xl" />
+              <Skeleton className="h-56 w-full rounded-2xl" />
+              <Skeleton className="h-48 w-full rounded-2xl" />
             </div>
           ) : (
             <>
-              <SyncCard onViewQueue={onViewQueue} />
-
-              <Card className="rounded-2xl shadow-none ring-1 ring-border/75">
-                <CardHeader className="px-6 pt-5 pb-1">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <span className="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                        <IconKey className="size-4" />
-                      </span>
-                      <div>
-                        <CardTitle className="text-sm font-semibold">Telegram API 凭据</CardTitle>
-                        <CardDescription className="text-xs">
-                          保存在本地数据目录的 settings.json，优先于环境变量生效。
-                        </CardDescription>
-                      </div>
-                    </div>
-                    {settings && (
-                      <Badge
-                        variant={settings.sources.api === "none" ? "destructive" : "secondary"}
-                        className="font-normal"
-                      >
-                        {settings.sources.api === "webui" && "WebUI 已保存"}
-                        {settings.sources.api === "env" && "来自环境变量"}
-                        {settings.sources.api === "none" && "未配置"}
-                      </Badge>
-                    )}
-                  </div>
-                </CardHeader>
-
-                <form onSubmit={handleSaveApi}>
-                  <CardContent className="flex flex-col gap-4 px-6 py-4">
-                    {apiError && (
-                      <Alert variant="destructive">
-                        <AlertDescription>{apiError}</AlertDescription>
-                      </Alert>
-                    )}
-
-                    <FieldGroup className="gap-4">
-                      <Field>
-                        <FieldLabel htmlFor="settings-api-id">API ID</FieldLabel>
-                        <Input
-                          id="settings-api-id"
-                          type="text"
-                          inputMode="numeric"
-                          value={apiId}
-                          onChange={(event) => {
-                            setApiId(event.target.value.replace(/\D/g, ""))
-                            if (apiError) setApiError(null)
-                          }}
-                          placeholder="例如 12345678"
-                          className="h-9 rounded-xl font-mono text-sm"
-                        />
-                      </Field>
-
-                      <Field>
-                        <FieldLabel htmlFor="settings-api-hash">API Hash</FieldLabel>
-                        <div className="relative flex items-center">
-                          <Input
-                            id="settings-api-hash"
-                            type={hashVisible ? "text" : "password"}
-                            value={apiHash}
-                            onChange={(event) => {
-                              setApiHash(event.target.value)
-                              if (apiError) setApiError(null)
-                            }}
-                            placeholder={
-                              settings?.api_hash_configured
-                                ? `已配置（${settings.api_hash_preview}），留空保留当前值`
-                                : "输入 32 位十六进制字符串"
-                            }
-                            className="h-9 rounded-xl pr-10 font-mono text-sm"
-                          />
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={hashVisible ? "隐藏 API Hash" : "显示 API Hash"}
-                            onClick={() => setHashVisible((prev) => !prev)}
-                            className="absolute right-1 text-muted-foreground"
-                          >
-                            {hashVisible ? <IconEyeOff /> : <IconEye />}
-                          </Button>
-                        </div>
-                        <FieldDescription>
-                          在{" "}
-                          <a
-                            href="https://my.telegram.org"
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-0.5 text-primary underline-offset-4 hover:underline"
-                          >
-                            my.telegram.org
-                            <IconExternalLink className="size-3" />
-                          </a>{" "}
-                          的 API development tools 获取。更换凭据后将重新建立 MTProto 连接。
-                        </FieldDescription>
-                      </Field>
-                    </FieldGroup>
-                  </CardContent>
-
-                  <CardFooter className="justify-end rounded-b-2xl bg-muted/30 px-6 py-3">
-                    <Button
-                      type="submit"
-                      size="sm"
-                      disabled={
-                        savingApi ||
-                        !apiId.trim() ||
-                        (!apiHash.trim() && !settings?.api_hash_configured)
-                      }
-                    >
-                      {savingApi ? (
-                        <Spinner data-icon="inline-start" />
-                      ) : (
-                        <IconCheck data-icon="inline-start" />
-                      )}
-                      {savingApi ? "正在保存" : "保存凭据"}
-                    </Button>
-                  </CardFooter>
-                </form>
-              </Card>
-
-              <Card className="rounded-2xl shadow-none ring-1 ring-border/75">
-                <CardHeader className="px-6 pt-5 pb-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <span className="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                        <IconCpu className="size-4" />
-                      </span>
-                      <div>
-                        <CardTitle className="text-sm font-semibold">下载引擎并发</CardTitle>
-                        <CardDescription className="text-xs">
-                          同时运行的 MTProto 下载任务数，调整后动态生效，不中断正在下载的文件。
-                        </CardDescription>
-                      </div>
-                    </div>
-                    {savingWorkers && <Spinner className="text-muted-foreground" />}
-                  </div>
-                </CardHeader>
-                <CardContent className="flex flex-col gap-3 px-6 pb-5">
-                  <ToggleGroup
-                    type="single"
-                    variant="outline"
-                    spacing={0}
-                    value={String(settings?.workers ?? 2)}
-                    onValueChange={(value) => void handleWorkersChange(value)}
-                    disabled={savingWorkers}
-                    className="w-full"
-                  >
-                    {WORKER_OPTIONS.map((item) => (
-                      <ToggleGroupItem
-                        key={item.value}
-                        value={item.value}
-                        className="h-9 flex-1 text-sm tabular-nums"
-                      >
-                        {item.label}
-                      </ToggleGroupItem>
-                    ))}
-                  </ToggleGroup>
-                  {activeWorkerInfo && (
-                    <p className="text-xs text-muted-foreground">{activeWorkerInfo.hint}。</p>
-                  )}
-                </CardContent>
-              </Card>
-
-              <Card className="rounded-2xl shadow-none ring-1 ring-border/75">
-                <CardHeader className="px-6 pt-5 pb-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <span className="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                        {settings?.allow_protected ? (
-                          <IconShieldCheck className="size-4" />
-                        ) : (
-                          <IconShieldLock className="size-4" />
-                        )}
-                      </span>
-                      <div>
-                        <CardTitle className="text-sm font-semibold">受保护内容</CardTitle>
-                        <CardDescription className="text-xs">
-                          针对开启内容保护（禁止转发与保存）的频道或群组中的视频。
-                        </CardDescription>
-                      </div>
-                    </div>
-                    {savingProtected && <Spinner className="text-muted-foreground" />}
-                  </div>
-                </CardHeader>
-                <CardContent className="flex flex-col gap-3 px-6 pb-5">
-                  <ToggleGroup
-                    type="single"
-                    variant="outline"
-                    spacing={0}
-                    value={settings?.allow_protected ? "allow" : "block"}
-                    onValueChange={(value) => void handleProtectedChange(value)}
-                    disabled={savingProtected}
-                    className="w-full"
-                  >
-                    <ToggleGroupItem value="block" className="h-9 flex-1 gap-1.5 text-sm">
-                      <IconLock data-icon="inline-start" />
-                      禁止下载
-                    </ToggleGroupItem>
-                    <ToggleGroupItem value="allow" className="h-9 flex-1 gap-1.5 text-sm">
-                      <IconShieldCheck data-icon="inline-start" />
-                      允许下载
-                    </ToggleGroupItem>
-                  </ToggleGroup>
-                  <p className="text-xs leading-relaxed text-muted-foreground">
-                    {settings?.allow_protected
-                      ? "允许下载受保护内容时，使用当前账号可读取的受保护视频均可加入队列。付费媒体和阅后即焚媒体仍然不可下载。"
-                      : "禁止下载受保护内容时，此类视频无法加入队列。仅下载自己有权保存的内容。"}
-                  </p>
-                </CardContent>
-              </Card>
-
-              <Card className="rounded-2xl shadow-none ring-1 ring-border/75">
-                <CardHeader className="px-6 pt-5 pb-3">
-                  <CardTitle className="text-sm font-semibold">外观主题</CardTitle>
-                  <CardDescription className="text-xs">
-                    选择界面配色模式，偏好仅保存在当前浏览器。
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="px-6 pb-5">
-                  <ToggleGroup
-                    type="single"
-                    variant="outline"
-                    spacing={0}
-                    value={theme}
-                    onValueChange={(value) => {
-                      if (value) setTheme(value as "light" | "dark" | "system")
-                    }}
-                    className="w-full"
-                  >
-                    <ToggleGroupItem value="light" className="h-9 flex-1 gap-1.5">
-                      <IconSun data-icon="inline-start" />
-                      浅色
-                    </ToggleGroupItem>
-                    <ToggleGroupItem value="dark" className="h-9 flex-1 gap-1.5">
-                      <IconMoon data-icon="inline-start" />
-                      深色
-                    </ToggleGroupItem>
-                    <ToggleGroupItem value="system" className="h-9 flex-1 gap-1.5">
-                      <IconDeviceDesktop data-icon="inline-start" />
-                      跟随系统
-                    </ToggleGroupItem>
-                  </ToggleGroup>
-                </CardContent>
-              </Card>
-
-              <Card className="rounded-2xl shadow-none ring-1 ring-border/75">
-                <CardHeader className="px-6 pt-5 pb-3">
+              <Card className="gap-0 rounded-2xl border-0 bg-card py-0 shadow-[0_1px_2px_rgba(0,0,0,0.03)] ring-1 ring-border/80">
+                <CardHeader className="px-6 pt-5 pb-2">
                   <CardTitle className="text-sm font-semibold">账号与访问安全</CardTitle>
                   <CardDescription className="text-xs">
                     管理当前 Telegram 用户会话和浏览器访问权限。
                   </CardDescription>
                 </CardHeader>
-                <CardContent className="flex flex-col gap-4 px-6 pb-5">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
+                <CardContent className="flex flex-col gap-4 px-6 py-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-muted/35 p-3.5 ring-1 ring-border/60">
                     <div className="flex items-center gap-3">
                       <AccountAvatar name={accountName} src={accountAvatar} size="lg" />
-                      <div className="flex flex-col">
-                        <span className="text-sm font-medium text-foreground">{accountName}</span>
-                        <span className="text-xs text-muted-foreground">
+                      <div className="flex flex-col gap-0.5">
+                        <span className="text-sm font-semibold text-foreground">{accountName}</span>
+                        <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                          <span className="size-1.5 rounded-full bg-success" />
                           Telegram 会话已连接
                         </span>
                       </div>
@@ -509,7 +297,7 @@ export function SettingsPanel({
                     </AlertDialog>
                   </div>
 
-                  <Separator />
+                  <Separator className="opacity-70" />
 
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-col gap-0.5">
@@ -522,6 +310,307 @@ export function SettingsPanel({
                       <IconLock data-icon="inline-start" />
                       立即锁定
                     </Button>
+                  </div>
+                </CardContent>
+              </Card>
+
+              <Card className="gap-0 rounded-2xl border-0 bg-card py-0 shadow-[0_1px_2px_rgba(0,0,0,0.03)] ring-1 ring-border/80">
+                <CardHeader className="px-6 pt-5 pb-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <span className="flex size-8 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                        <IconKey className="size-4" />
+                      </span>
+                      <div>
+                        <CardTitle className="text-sm font-semibold">Telegram API 凭据</CardTitle>
+                        <CardDescription className="text-xs">
+                          保存在本地数据目录的 settings.json，优先于环境变量生效。
+                        </CardDescription>
+                      </div>
+                    </div>
+                    {settings && (
+                      <Badge
+                        variant={settings.sources.api === "none" ? "destructive" : "secondary"}
+                        className="rounded-full font-normal"
+                      >
+                        {settings.sources.api === "webui" && "WebUI 已保存"}
+                        {settings.sources.api === "env" && "来自环境变量"}
+                        {settings.sources.api === "none" && "未配置"}
+                      </Badge>
+                    )}
+                  </div>
+                </CardHeader>
+
+                <form onSubmit={handleSaveApi}>
+                  <CardContent className="flex flex-col gap-4 px-6 py-4">
+                    {apiError && (
+                      <Alert variant="destructive" className="rounded-xl">
+                        <AlertDescription>{apiError}</AlertDescription>
+                      </Alert>
+                    )}
+
+                    <FieldGroup className="grid gap-4 sm:grid-cols-2">
+                      <Field>
+                        <FieldLabel htmlFor="settings-api-id">API ID</FieldLabel>
+                        <Input
+                          id="settings-api-id"
+                          type="text"
+                          inputMode="numeric"
+                          value={apiId}
+                          onChange={(event) => {
+                            setApiId(event.target.value.replace(/\D/g, ""))
+                            if (apiError) setApiError(null)
+                          }}
+                          placeholder="例如 12345678"
+                          className="h-9 rounded-xl bg-background/70 font-mono text-sm"
+                        />
+                      </Field>
+
+                      <Field>
+                        <FieldLabel htmlFor="settings-api-hash">API Hash</FieldLabel>
+                        <div className="relative flex items-center">
+                          <Input
+                            id="settings-api-hash"
+                            type={hashVisible ? "text" : "password"}
+                            value={apiHash}
+                            onChange={(event) => {
+                              setApiHash(event.target.value)
+                              if (apiError) setApiError(null)
+                            }}
+                            placeholder={
+                              settings?.api_hash_configured
+                                ? `已配置（${settings.api_hash_preview}），留空保留`
+                                : "输入 32 位十六进制字符串"
+                            }
+                            className="h-9 rounded-xl bg-background/70 pr-10 font-mono text-sm"
+                          />
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={hashVisible ? "隐藏 API Hash" : "显示 API Hash"}
+                            onClick={() => setHashVisible((prev) => !prev)}
+                            className="absolute right-1 text-muted-foreground hover:text-foreground"
+                          >
+                            {hashVisible ? <IconEyeOff /> : <IconEye />}
+                          </Button>
+                        </div>
+                      </Field>
+                    </FieldGroup>
+
+                    <p className="text-xs text-muted-foreground">
+                      在{" "}
+                      <a
+                        href="https://my.telegram.org"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-0.5 text-primary underline-offset-4 hover:underline"
+                      >
+                        my.telegram.org
+                        <IconExternalLink className="size-3" />
+                      </a>{" "}
+                      的 API development tools 获取。更换凭据后将重新建立 MTProto 连接。
+                    </p>
+                  </CardContent>
+
+                  <CardFooter className="justify-end border-t border-border/60 bg-muted/25 px-6 py-3.5">
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={
+                        savingApi ||
+                        !apiId.trim() ||
+                        (!apiHash.trim() && !settings?.api_hash_configured)
+                      }
+                    >
+                      {savingApi ? (
+                        <Spinner data-icon="inline-start" />
+                      ) : (
+                        <IconCheck data-icon="inline-start" />
+                      )}
+                      {savingApi ? "正在保存" : "保存凭据"}
+                    </Button>
+                  </CardFooter>
+                </form>
+              </Card>
+
+              <Card className="gap-0 rounded-2xl border-0 bg-card py-0 shadow-[0_1px_2px_rgba(0,0,0,0.03)] ring-1 ring-border/80">
+                <CardHeader className="px-6 pt-5 pb-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <span className="flex size-8 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                        <IconCpu className="size-4" />
+                      </span>
+                      <div>
+                        <CardTitle className="text-sm font-semibold">下载引擎与内容策略</CardTitle>
+                        <CardDescription className="text-xs">
+                          同时运行的 MTProto 下载任务数与受保护内容读取策略，调整后动态生效。
+                        </CardDescription>
+                      </div>
+                    </div>
+                    {(savingWorkers || savingProtected) && (
+                      <Spinner className="text-muted-foreground" />
+                    )}
+                  </div>
+                </CardHeader>
+
+                <CardContent className="flex flex-col gap-5 px-6 py-4">
+                  <div className="flex flex-col gap-2.5">
+                    <span className="text-xs font-medium text-foreground">并发下载任务数</span>
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4" role="radiogroup" aria-label="下载并发数">
+                      {WORKER_OPTIONS.map((item) => {
+                        const active = (settings?.workers ?? 2) === item.value
+                        return (
+                          <button
+                            key={item.value}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            disabled={savingWorkers}
+                            onClick={() => void handleWorkersChange(item.value)}
+                            className={cn(
+                              "flex flex-col gap-1 rounded-xl p-3 text-left transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60",
+                              active
+                                ? "bg-primary/8 ring-1.5 ring-primary"
+                                : "bg-muted/35 ring-1 ring-border/75 hover:bg-muted/65"
+                            )}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span
+                                className={cn(
+                                  "text-sm font-semibold tabular-nums",
+                                  active ? "text-primary" : "text-foreground"
+                                )}
+                              >
+                                {item.label}
+                              </span>
+                              <span
+                                className={cn(
+                                  "rounded-md px-1.5 py-0.5 text-[10px] font-medium",
+                                  active
+                                    ? "bg-primary/14 text-primary"
+                                    : "bg-background/80 text-muted-foreground"
+                                )}
+                              >
+                                {item.tag}
+                              </span>
+                            </div>
+                            <span className="text-[11px] leading-snug text-muted-foreground">
+                              {item.hint}
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+
+                  <Separator className="opacity-70" />
+
+                  <div className="flex flex-col gap-2.5">
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="flex items-center gap-2.5">
+                        <span
+                          className={cn(
+                            "flex size-8 shrink-0 items-center justify-center rounded-xl",
+                            settings?.allow_protected
+                              ? "bg-success/12 text-success"
+                              : "bg-muted text-muted-foreground"
+                          )}
+                        >
+                          {settings?.allow_protected ? (
+                            <IconShieldCheck className="size-4" />
+                          ) : (
+                            <IconShieldLock className="size-4" />
+                          )}
+                        </span>
+                        <div className="flex flex-col gap-0.5">
+                          <label
+                            htmlFor="allow-protected"
+                            className="text-sm font-medium text-foreground"
+                          >
+                            允许下载受保护内容
+                          </label>
+                          <span className="text-xs text-muted-foreground">
+                            针对开启内容保护（禁止转发与保存）的频道或群组中的视频
+                          </span>
+                        </div>
+                      </div>
+                      <Switch
+                        id="allow-protected"
+                        checked={Boolean(settings?.allow_protected)}
+                        disabled={savingProtected}
+                        onCheckedChange={(checked) => void handleProtectedChange(checked)}
+                      />
+                    </div>
+                    <p className="pl-[42px] text-xs leading-relaxed text-muted-foreground">
+                      {settings?.allow_protected
+                        ? "允许下载受保护内容时，使用当前账号可读取的受保护视频均可加入队列。付费媒体和阅后即焚媒体仍然不可下载。"
+                        : "禁止下载受保护内容时，此类视频无法加入队列。仅下载自己有权保存的内容。"}
+                    </p>
+                  </div>
+                </CardContent>
+              </Card>
+
+              <Card className="gap-0 rounded-2xl border-0 bg-card py-0 shadow-[0_1px_2px_rgba(0,0,0,0.03)] ring-1 ring-border/80">
+                <CardHeader className="px-6 pt-5 pb-2">
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex size-8 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                      <IconPalette className="size-4" />
+                    </span>
+                    <div>
+                      <CardTitle className="text-sm font-semibold">外观主题</CardTitle>
+                      <CardDescription className="text-xs">
+                        选择界面配色模式，偏好仅保存在当前浏览器。
+                      </CardDescription>
+                    </div>
+                  </div>
+                </CardHeader>
+                <CardContent className="px-6 py-4">
+                  <div className="grid grid-cols-3 gap-3" role="radiogroup" aria-label="外观主题">
+                    {THEME_OPTIONS.map((option) => {
+                      const Icon = option.icon
+                      const active = theme === option.value
+                      return (
+                        <button
+                          key={option.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          onClick={() => setTheme(option.value)}
+                          className={cn(
+                            "flex flex-col gap-2.5 rounded-xl p-2.5 text-left transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                            active
+                              ? "bg-primary/8 ring-1.5 ring-primary"
+                              : "bg-muted/30 ring-1 ring-border/75 hover:bg-muted/60"
+                          )}
+                        >
+                          <div
+                            aria-hidden
+                            className={cn(
+                              "flex h-14 w-full flex-col justify-between overflow-hidden rounded-lg border p-2",
+                              option.surface
+                            )}
+                          >
+                            <div className={cn("h-2.5 w-10 rounded-full", option.accent)} />
+                            <div className={cn("flex flex-col gap-1 rounded-md border p-1.5", option.bar)}>
+                              <div className={cn("h-1.5 w-3/4 rounded-full opacity-75", option.line)} />
+                              <div className={cn("h-1.5 w-1/2 rounded-full opacity-50", option.line)} />
+                            </div>
+                          </div>
+                          <div className="flex items-center justify-between px-0.5">
+                            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+                              <Icon className="size-3.5" />
+                              {option.label}
+                            </span>
+                            {active && (
+                              <span className="flex size-4 items-center justify-center rounded-full bg-primary text-primary-foreground">
+                                <IconCheck className="size-2.5" stroke={3} />
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      )
+                    })}
                   </div>
                 </CardContent>
               </Card>

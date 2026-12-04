@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   IconBookmark,
   IconCheck,
+  IconClockPlay,
   IconDownload,
   IconFile,
   IconLink,
@@ -47,11 +48,39 @@ import { cn } from "@/lib/utils"
 
 const KINDS_STORAGE_KEY = "telegram-sync:saved-kinds"
 
-const KIND_META: Record<SavedKind, { label: string; icon: typeof IconMovie }> = {
-  video: { label: "视频", icon: IconMovie },
-  photo: { label: "图片", icon: IconPhoto },
-  file: { label: "文件", icon: IconFile },
-  link: { label: "链接", icon: IconLink },
+const KIND_META: Record<
+  SavedKind,
+  {
+    label: string
+    icon: typeof IconMovie
+    tileClass: string
+    chipActiveClass: string
+  }
+> = {
+  video: {
+    label: "视频",
+    icon: IconMovie,
+    tileClass: "bg-kind-video/12 text-kind-video",
+    chipActiveClass: "data-[state=on]:border-kind-video/35 data-[state=on]:bg-kind-video/10 data-[state=on]:text-kind-video",
+  },
+  photo: {
+    label: "图片",
+    icon: IconPhoto,
+    tileClass: "bg-kind-photo/12 text-kind-photo",
+    chipActiveClass: "data-[state=on]:border-kind-photo/35 data-[state=on]:bg-kind-photo/10 data-[state=on]:text-kind-photo",
+  },
+  file: {
+    label: "文件",
+    icon: IconFile,
+    tileClass: "bg-kind-file/12 text-kind-file",
+    chipActiveClass: "data-[state=on]:border-kind-file/35 data-[state=on]:bg-kind-file/10 data-[state=on]:text-kind-file",
+  },
+  link: {
+    label: "链接",
+    icon: IconLink,
+    tileClass: "bg-kind-link/12 text-kind-link",
+    chipActiveClass: "data-[state=on]:border-kind-link/35 data-[state=on]:bg-kind-link/10 data-[state=on]:text-kind-link",
+  },
 }
 
 function readKinds(): SavedKind[] {
@@ -70,9 +99,11 @@ function readKinds(): SavedKind[] {
 export function SavedPanel({
   onEnqueued,
   onTelegramReset,
+  onOpenSync,
 }: {
   onEnqueued: () => void
   onTelegramReset: () => void
+  onOpenSync?: () => void
 }) {
   const [kinds, setKinds] = useState<SavedKind[]>(readKinds)
   const [items, setItems] = useState<SavedItem[]>([])
@@ -335,74 +366,116 @@ export function SavedPanel({
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b px-6 py-5">
-        <div className="flex flex-col gap-0.5">
-          <h2 className="text-lg font-semibold tracking-tight text-foreground">收藏夹</h2>
-          <p className="text-sm text-muted-foreground">
-            按类型浏览 Saved Messages 中的附件和消息链接，已加载 {items.length} 条。
-          </p>
+      <header className="flex shrink-0 flex-col gap-3.5 border-b border-border/75 bg-card/65 px-6 py-4 backdrop-blur-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-col gap-0.5">
+            <div className="flex items-center gap-2.5">
+              <h1 className="text-lg font-semibold tracking-tight text-foreground">收藏夹</h1>
+              <span className="rounded-full bg-muted px-2 py-0.5 font-mono text-[11px] font-medium text-muted-foreground tabular-nums">
+                已加载 {items.length}
+              </span>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              按类型浏览 Saved Messages 中的附件和消息链接，支持单条快捷入队或批量挑选。
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative w-48 sm:w-56">
+              <IconSearch className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="筛选文件名或文案"
+                aria-label="筛选文件名或文案"
+                className="h-8 rounded-xl bg-background/70 pr-7 pl-8 text-xs"
+              />
+              {query && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="清空筛选"
+                  onClick={() => setQuery("")}
+                  className="absolute top-1/2 right-1 -translate-y-1/2 text-muted-foreground"
+                >
+                  <IconX />
+                </Button>
+              )}
+            </div>
+            {filteredItems.length > 0 && (
+              <Button type="button" variant="ghost" size="sm" onClick={toggleSelectAll}>
+                <IconSquareCheck data-icon="inline-start" />
+                {isAllVisibleSelected ? "取消全选" : "全选"}
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={loading}
+              onClick={() => void loadPage(0, false, kinds)}
+            >
+              {loading ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <IconRefresh data-icon="inline-start" />
+              )}
+              刷新
+            </Button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative w-48 sm:w-56">
-            <IconSearch className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="筛选文件名或文案"
-              className="h-8 rounded-lg pl-8 text-xs"
-            />
-          </div>
-          {filteredItems.length > 0 && (
-            <Button type="button" variant="ghost" size="sm" onClick={toggleSelectAll}>
-              <IconSquareCheck data-icon="inline-start" />
-              {isAllVisibleSelected ? "取消全选" : "全选"}
-            </Button>
-          )}
-          <Button
-            type="button"
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <ToggleGroup
+            type="multiple"
             variant="outline"
             size="sm"
-            disabled={loading}
-            onClick={() => void loadPage(0, false, kinds)}
+            aria-label="获取的类型"
+            value={kinds}
+            onValueChange={changeKinds}
+            className="flex-wrap gap-1.5"
           >
-            {loading ? <Spinner data-icon="inline-start" /> : <IconRefresh data-icon="inline-start" />}
-            刷新
-          </Button>
-        </div>
+            {SAVED_KINDS.map((kind) => {
+              const { label, icon: KindIcon, chipActiveClass } = KIND_META[kind]
+              return (
+                <ToggleGroupItem
+                  key={kind}
+                  value={kind}
+                  aria-label={label}
+                  className={cn(
+                    "h-7.5 rounded-full border bg-background/70 px-3 text-xs font-normal text-muted-foreground transition-colors",
+                    chipActiveClass
+                  )}
+                >
+                  <KindIcon data-icon="inline-start" />
+                  {label}
+                </ToggleGroupItem>
+              )
+            })}
+          </ToggleGroup>
 
-        <ToggleGroup
-          type="multiple"
-          variant="outline"
-          size="sm"
-          aria-label="获取的类型"
-          value={kinds}
-          onValueChange={changeKinds}
-          className="basis-full flex-wrap"
-        >
-          {SAVED_KINDS.map((kind) => {
-            const { label, icon: KindIcon } = KIND_META[kind]
-            return (
-              <ToggleGroupItem
-                key={kind}
-                value={kind}
-                aria-label={label}
-                className="rounded-full px-3 font-normal data-[state=on]:border-primary/35 data-[state=on]:bg-primary/10 data-[state=on]:text-primary"
-              >
-                <KindIcon data-icon="inline-start" />
-                {label}
-              </ToggleGroupItem>
-            )
-          })}
-        </ToggleGroup>
-      </div>
+          {onOpenSync && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={onOpenSync}
+              className="text-xs text-muted-foreground hover:text-foreground"
+            >
+              <IconClockPlay data-icon="inline-start" />
+              定时同步设置
+            </Button>
+          )}
+        </div>
+      </header>
 
       <ScrollArea className="min-h-0 flex-1">
-        <div className="mx-auto flex w-full max-w-4xl flex-col gap-4 px-6 py-6 pr-7 pb-24">
+        <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-6 py-5 pr-7 pb-24">
           {feedback && <EnqueueFeedback result={feedback} onDismiss={() => setFeedback(null)} />}
 
           {error && (
-            <Alert variant="destructive">
+            <Alert variant="destructive" className="rounded-xl">
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
@@ -410,7 +483,10 @@ export function SavedPanel({
           {loading ? (
             <div className="flex flex-col gap-3">
               {Array.from({ length: 5 }).map((_, index) => (
-                <div key={index} className="flex items-center gap-4 rounded-2xl bg-card p-4 ring-1 ring-border/60">
+                <div
+                  key={index}
+                  className="flex items-center gap-4 rounded-2xl bg-card p-4 ring-1 ring-border/70"
+                >
                   <Skeleton className="size-4 rounded" />
                   <Skeleton className="size-10 rounded-xl" />
                   <div className="flex flex-1 flex-col gap-2">
@@ -421,7 +497,7 @@ export function SavedPanel({
               ))}
             </div>
           ) : filteredItems.length === 0 && !error ? (
-            <Empty className="min-h-72 rounded-2xl border border-dashed bg-muted/20">
+            <Empty className="min-h-72 rounded-2xl border border-dashed border-border bg-card/60">
               <EmptyHeader>
                 <EmptyMedia variant="icon">
                   <IconBookmark />
@@ -450,12 +526,13 @@ export function SavedPanel({
             </Empty>
           ) : (
             <>
-              <div className="flex flex-col overflow-hidden rounded-2xl bg-card ring-1 ring-border/75">
+              <div className="flex flex-col overflow-hidden rounded-2xl bg-card shadow-[0_1px_2px_rgba(0,0,0,0.03)] ring-1 ring-border/80">
                 {filteredItems.map((item, idx) => {
                   const fullySelected = isItemFullySelected(item)
                   const partiallySelected = isItemPartiallySelected(item)
                   const dateLabel = formatDate(new Date(item.date))
-                  const KindIcon = KIND_META[item.kind ?? "link"].icon
+                  const kindMeta = KIND_META[item.kind ?? "link"]
+                  const KindIcon = kindMeta.icon
 
                   return (
                     <div
@@ -465,13 +542,15 @@ export function SavedPanel({
                         idx > 0 && "border-t border-border/60",
                         fullySelected || partiallySelected
                           ? "bg-primary/[0.045]"
-                          : "hover:bg-muted/35"
+                          : "hover:bg-muted/30"
                       )}
                     >
                       <div className="flex items-start gap-3.5">
                         <Checkbox
                           aria-label={`选择消息 ${item.id}`}
-                          checked={fullySelected ? true : partiallySelected ? "indeterminate" : false}
+                          checked={
+                            fullySelected ? true : partiallySelected ? "indeterminate" : false
+                          }
                           onCheckedChange={() => toggleItem(item)}
                           className="mt-2.5"
                         />
@@ -483,12 +562,10 @@ export function SavedPanel({
                           <div
                             className={cn(
                               "flex size-10 shrink-0 items-center justify-center rounded-xl",
-                              item.kind
-                                ? "bg-primary/10 text-primary"
-                                : "bg-secondary text-secondary-foreground"
+                              kindMeta.tileClass
                             )}
                           >
-                            <KindIcon className="size-5" stroke={1.75} />
+                            <KindIcon className="size-5" stroke={1.8} />
                           </div>
 
                           <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -498,20 +575,19 @@ export function SavedPanel({
 
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
                               {item.filename && (
-                                <span className="font-mono text-[11px]">
+                                <span className="rounded bg-muted px-1.5 py-px font-mono text-[10.5px] text-foreground/80">
                                   {fileExtension(item.filename)}
                                 </span>
                               )}
                               {item.size !== null && (
-                                <>
-                                  <span>·</span>
-                                  <span className="tabular-nums">{formatBytes(item.size)}</span>
-                                </>
+                                <span className="tabular-nums">{formatBytes(item.size)}</span>
                               )}
-                              <span>·</span>
+                              {(item.filename || item.size !== null) && (
+                                <span className="opacity-40">·</span>
+                              )}
                               <span className="tabular-nums">{dateLabel}</span>
-                              <span>·</span>
-                              <span className="font-mono tabular-nums">#{item.id}</span>
+                              <span className="opacity-40">·</span>
+                              <span className="font-mono text-[11px] tabular-nums">#{item.id}</span>
                             </div>
 
                             {item.caption && (
@@ -531,7 +607,7 @@ export function SavedPanel({
                               aria-label="直接加入下载队列"
                               disabled={quickId === item.id || submitting}
                               onClick={() => void handleQuickEnqueue(item)}
-                              className="mt-1 shrink-0 text-muted-foreground hover:text-foreground"
+                              className="mt-1 shrink-0 rounded-lg text-muted-foreground hover:bg-primary/10 hover:text-primary"
                             >
                               {quickId === item.id ? <Spinner /> : <IconDownload />}
                             </Button>
@@ -551,7 +627,7 @@ export function SavedPanel({
                               className={cn(
                                 "rounded-full font-normal",
                                 selectedSaved.has(item.id) &&
-                                  "border-primary/35 bg-primary/10 text-primary"
+                                  "border-primary/35 bg-primary/12 text-primary"
                               )}
                             >
                               {selectedSaved.has(item.id) ? (
@@ -573,7 +649,7 @@ export function SavedPanel({
                                 onClick={() => toggleLink(url)}
                                 className={cn(
                                   "max-w-full rounded-full font-mono font-normal",
-                                  active && "border-primary/35 bg-primary/10 text-primary"
+                                  active && "border-primary/35 bg-primary/12 text-primary"
                                 )}
                               >
                                 {active ? (
@@ -598,6 +674,7 @@ export function SavedPanel({
                     type="button"
                     variant="outline"
                     size="sm"
+                    className="rounded-xl"
                     disabled={loadingMore}
                     onClick={() => void loadPage(nextBefore, true, kinds)}
                   >
@@ -614,17 +691,18 @@ export function SavedPanel({
       <AnimatePresence>
         {totalSelected > 0 && (
           <motion.div
-            initial={{ opacity: 0, y: 20, scale: 0.96 }}
+            initial={{ opacity: 0, y: 18, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 20, scale: 0.96 }}
-            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            exit={{ opacity: 0, y: 18, scale: 0.96 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
             className="pointer-events-none absolute inset-x-0 bottom-5 z-20 flex justify-center px-4"
           >
-            <div className="pointer-events-auto flex items-center gap-3 rounded-full bg-popover/95 py-2 pr-2.5 pl-4 shadow-xl shadow-foreground/10 ring-1 ring-border backdrop-blur-md">
+            <div className="pointer-events-auto flex items-center gap-3.5 rounded-full bg-popover/96 py-2 pr-2.5 pl-4.5 shadow-[0_12px_36px_-10px_rgba(15,23,42,0.28)] ring-1 ring-border backdrop-blur-md dark:shadow-[0_16px_42px_-10px_rgba(0,0,0,0.75)]">
               <div className="flex items-center gap-2 text-xs">
-                <span className="font-semibold text-foreground tabular-nums">
-                  已选 {totalSelected} 项
+                <span className="inline-flex size-5 items-center justify-center rounded-full bg-primary/14 font-mono text-[11px] font-semibold text-primary tabular-nums">
+                  {totalSelected}
                 </span>
+                <span className="font-medium text-foreground">项已选</span>
                 <span className="hidden text-muted-foreground tabular-nums sm:inline">
                   {selectedSaved.size > 0 && `${selectedSaved.size} 个附件`}
                   {selectedSaved.size > 0 && selectedLinks.size > 0 && " · "}
