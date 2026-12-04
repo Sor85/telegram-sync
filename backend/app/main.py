@@ -125,7 +125,10 @@ def create_app(settings: Settings, telegram=None):
 
     @app.exception_handler(Problem)
     async def problems(_request, exc):
-        return JSONResponse({"detail": str(exc)}, status_code=exc.status)
+        body = {"detail": str(exc)}
+        if exc.code is not None:
+            body["code"] = exc.code
+        return JSONResponse(body, status_code=exc.status)
 
     @app.exception_handler(RequestValidationError)
     async def validation(_request, _exc):

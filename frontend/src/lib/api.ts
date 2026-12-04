@@ -103,10 +103,12 @@ export type EnqueueResult = {
 
 export class ApiError extends Error {
   status: number
+  code?: string
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, code?: string) {
     super(message)
     this.status = status
+    this.code = code
   }
 }
 
@@ -127,7 +129,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     if (response.status === 401 && path !== "/api/session/unlock") {
       window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
     }
-    throw new ApiError(message, response.status)
+    throw new ApiError(message, response.status, typeof data?.code === "string" ? data.code : undefined)
   }
   return data as T
 }

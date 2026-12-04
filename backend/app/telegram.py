@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import re
 import time
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ from .config import Settings
 from .media import KINDS, Link, Problem, message_links, message_media, parse_link, protected
 
 
+log = logging.getLogger(__name__)
 KIND_NAMES = {"video": "视频", "photo": "图片", "file": "文件"}
 
 
@@ -64,6 +66,27 @@ def translate(exc: Exception) -> Problem:
     if isinstance(exc, (TimeoutError, ConnectionError, OSError)):
         return Problem("无法连接 Telegram，或连接已中断。", 503)
     return Problem("Telegram 未能完成请求。", 502)
+
+
+def send_code_problem(exc: Exception, stage: str) -> Problem:
+    if isinstance(exc, Problem):
+        return exc
+    if isinstance(exc, errors.ApiIdInvalidError):
+        return Problem("Telegram 拒绝了 API 凭据，API ID 和 API Hash 不匹配或无效。", 422)
+    if isinstance(exc, errors.ApiIdPublishedFloodError):
+        return Problem("Telegram 已限制此 API ID，无法用这组凭据发送验证码。", 403)
+    if isinstance(exc, errors.FloodWaitError):
+        return translate(exc)
+    if isinstance(exc, (errors.PhoneNumberFloodError, errors.PhonePasswordFloodError)):
+        return Problem("Telegram 限制了验证码发送或登录尝试次数，稍后可重试。", 429)
+    if stage == "send_code":
+        if isinstance(exc, errors.PhoneNumberInvalidError):
+            return Problem("Telegram 判定手机号无效。", code="invalid_phone_number")
+        if isinstance(exc, errors.PhoneNumberBannedError):
+            return Problem("该手机号已被 Telegram 封禁，无法发送验证码。", 403)
+    if isinstance(exc, (TimeoutError, OSError)):
+        return translate(exc)
+    return Problem("Telegram 未能完成验证码请求，失败阶段和错误类型见服务端日志。", 502)
 
 
 class Telegram:
@@ -184,14 +207,28 @@ class Telegram:
 
     async def send_code(self, phone):
         if not re.fullmatch(r"\+[1-9][0-9]{6,14}", phone):
-            raise Problem("手机号必须包含国际区号，例如 +8613800000000。")
-        async with self.lock, asyncio.timeout(25):
-            client = await self._connect()
-            if await client.get_me():
-                raise Problem("Telegram 已登录。", 409)
-            sent = await client.send_code_request(phone)
-            if not getattr(sent, "phone_code_hash", None):
-                raise Problem("Telegram 未返回验证码发送凭据。", 502)
+            raise Problem("手机号必须包含国际区号，例如 +8613800000000。", code="invalid_phone_number")
+        async with self.lock:
+            stage = "connect"
+            try:
+                async with asyncio.timeout(25):
+                    client = await self._connect()
+                    stage = "check_session"
+                    if await client.get_me():
+                        raise Problem("Telegram 已登录。", 409)
+                    stage = "send_code"
+                    sent = await client.send_code_request(phone)
+                    stage = "read_response"
+                    if not getattr(sent, "phone_code_hash", None):
+                        raise Problem("Telegram 未返回验证码发送凭据。", 502)
+            except Exception as exc:
+                if isinstance(exc, Problem) and exc.status < 500:
+                    raise
+                rpc_code = exc.code if isinstance(exc, errors.RPCError) else None
+                # Exception messages and request objects may contain login data.
+                log.warning("Telegram code request failed: stage=%s error=%s rpc_code=%s",
+                            stage, type(exc).__name__, rpc_code if type(rpc_code) is int else "-")
+                raise send_code_problem(exc, stage) from None
             self.pending = (phone, sent.phone_code_hash, "code", time.monotonic() + 600)
             return {"step": "code"}
 

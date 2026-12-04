@@ -29,7 +29,7 @@ import {
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
-import { api, type TelegramStatus, type TelegramStep } from "@/lib/api"
+import { api, ApiError, type TelegramStatus, type TelegramStep } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
 type WizardStep = Exclude<TelegramStep, "ready">
@@ -55,6 +55,7 @@ export function TelegramAuthScreen({
   const [hashVisible, setHashVisible] = useState(false)
 
   const [phone, setPhone] = useState("")
+  const [phoneInvalid, setPhoneInvalid] = useState(false)
   const [code, setCode] = useState("")
   const [password, setPassword] = useState("")
   const [submitting, setSubmitting] = useState(false)
@@ -111,18 +112,21 @@ export function TelegramAuthScreen({
 
   async function handleSendCode(event: FormEvent) {
     event.preventDefault()
-    const value = phone.trim().replace(/\s+/g, "")
-    if (!value) {
-      setError("需要输入带国际区号的手机号。")
+    const value = phone.replace(/\s+/g, "")
+    if (!/^\+[1-9][0-9]{6,14}$/.test(value)) {
+      setPhoneInvalid(true)
+      setError("手机号须包含国际区号，且不含空格或连字符。")
       return
     }
     setSubmitting(true)
+    setPhoneInvalid(false)
     setError(null)
     try {
       const next = await api.sendCode(value)
       setCode("")
       onStatusChange(next)
     } catch (err) {
+      setPhoneInvalid(err instanceof ApiError && err.code === "invalid_phone_number")
       setError((err as Error).message)
     } finally {
       setSubmitting(false)
@@ -248,7 +252,7 @@ export function TelegramAuthScreen({
             {activeStep === "unconfigured" &&
               "在 my.telegram.org 的 API development tools 创建应用后填入凭据，保存至本地数据目录并立即生效。"}
             {activeStep === "phone" &&
-              "通过个人 MTProto 会话直接下载，会话文件仅保存在部署机本地。"}
+              "通过个人 MTProto 会话直接下载，会话文件仅保存在部署机本地。API 凭据已保存，不代表 Telegram 已验证。"}
             {activeStep === "code" &&
               "Telegram 已向该账号的已登录客户端或短信发送验证码。"}
             {activeStep === "password" &&
@@ -378,7 +382,7 @@ export function TelegramAuthScreen({
                   </Alert>
                 )}
                 <FieldGroup>
-                  <Field data-invalid={Boolean(error) || undefined}>
+                  <Field data-invalid={phoneInvalid || undefined}>
                     <FieldLabel htmlFor="tg-phone">手机号（含国际区号）</FieldLabel>
                     <Input
                       id="tg-phone"
@@ -387,12 +391,14 @@ export function TelegramAuthScreen({
                       value={phone}
                       onChange={(event) => {
                         setPhone(event.target.value)
+                        setPhoneInvalid(false)
                         if (error) setError(null)
                       }}
+                      disabled={submitting}
                       autoComplete="tel"
                       autoFocus
                       placeholder="+8613800000000"
-                      aria-invalid={Boolean(error) || undefined}
+                      aria-invalid={phoneInvalid || undefined}
                       className="h-10 rounded-xl bg-background/70 font-mono text-sm"
                     />
                     <FieldDescription className="text-xs">
@@ -406,8 +412,10 @@ export function TelegramAuthScreen({
                   type="button"
                   variant="outline"
                   className="h-10 rounded-xl"
+                  disabled={submitting}
                   onClick={() => {
                     setError(null)
+                    setPhoneInvalid(false)
                     setEditingApi(true)
                   }}
                 >
