@@ -74,6 +74,7 @@ class Telegram:
         self.client = None
         self.lock = asyncio.Lock()
         self.pending = None
+        self.avatar_cache: tuple[tuple[int, int], bytes] | None = None
         # Mirrors the runtime setting: download from chats that enable content protection.
         self.allow_protected = False
 
@@ -92,6 +93,7 @@ class Telegram:
                     pass
                 self.client = None
             self.pending = None
+            self.avatar_cache = None
             self.api_id = api_id
             self.api_hash = api_hash
 
@@ -112,6 +114,7 @@ class Telegram:
                     pass
                 self.client = None
             self.pending = None
+            self.avatar_cache = None
             for suffix in ("", "-journal", "-wal", "-shm"):
                 (self.settings.data_dir / f"telegram.session{suffix}").unlink(missing_ok=True)
             return {"step": "phone" if self.configured else "unconfigured"}
@@ -140,21 +143,44 @@ class Telegram:
                 user = await client.get_me()
             if user:
                 self.pending = None
-                return {"step": "ready", "name": " ".join(filter(None, (user.first_name, user.last_name))) or "Telegram"}
+                result = {"step": "ready", "name": " ".join(filter(None, (user.first_name, user.last_name))) or "Telegram"}
+                if isinstance(user.photo, types.UserProfilePhoto):
+                    result["avatar_version"] = str(user.photo.photo_id)
+                return result
             if self.pending and self.pending[3] > time.monotonic():
                 return {"step": self.pending[2]}
             self.pending = None
             return {"step": "phone"}
 
+    async def _require_user(self):
+        if self.configured and self.client is None and not (self.settings.data_dir / "telegram.session").is_file():
+            raise Problem("需要先登录 Telegram。", 409)
+        client = await self._connect()
+        user = await client.get_me()
+        if not user:
+            raise Problem("需要先登录 Telegram。", 409)
+        return client, user
+
     async def require(self):
         async with self.lock, asyncio.timeout(25):
-            if self.configured and self.client is None and not (self.settings.data_dir / "telegram.session").is_file():
-                raise Problem("需要先登录 Telegram。", 409)
-            client = await self._connect()
-            user = await client.get_me()
-            if not user:
-                raise Problem("需要先登录 Telegram。", 409)
+            client, user = await self._require_user()
             return client, user.id
+
+    async def avatar(self):
+        async with self.lock, asyncio.timeout(10):
+            client, user = await self._require_user()
+            if not isinstance(user.photo, types.UserProfilePhoto):
+                self.avatar_cache = None
+                raise Problem("当前 Telegram 账号没有头像。", 404)
+            key = (user.id, user.photo.photo_id)
+            if self.avatar_cache is not None and self.avatar_cache[0] == key:
+                return self.avatar_cache[1]
+            self.avatar_cache = None
+            photo = await client.download_profile_photo(user, file=bytes, download_big=False)
+            if not isinstance(photo, bytes) or not photo.startswith(b"\xff\xd8\xff") or len(photo) > 512 * 1024:
+                raise Problem("无法获取 Telegram 头像。", 404)
+            self.avatar_cache = (key, photo)
+            return photo
 
     async def send_code(self, phone):
         if not re.fullmatch(r"\+[1-9][0-9]{6,14}", phone):

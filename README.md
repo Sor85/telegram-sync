@@ -81,7 +81,8 @@ npm run dev
 | `GET /api/session`、`POST /api/session/unlock`、`POST /api/session/lock` | 查询 `authorized` / `setup_required`、用 `{"key":"…"}` 解锁并设置 Cookie、清除 Cookie |
 | `POST /api/session/setup` | 仅未设置密钥时可用，提交 `{"key":"…","confirmation":"…"}` 持久化密钥并自动解锁；已初始化或已预设环境密钥时返回 409 |
 | `GET /api/settings`、`POST /api/settings` | 读取和保存运行时设置（`api_id`、`api_hash`、`workers`、`allow_protected`），持久化至 `DATA_DIR/settings.json` 并立即生效 |
-| `GET /api/telegram`、`POST /api/telegram/logout` | 查询登录阶段：`unconfigured`、`phone`、`code`、`password`、`ready`；退出当前 Telegram 会话 |
+| `GET /api/telegram`、`POST /api/telegram/logout` | 查询登录阶段：`unconfigured`、`phone`、`code`、`password`、`ready`；已登录且有头像时含 `avatar_version`；退出当前 Telegram 会话 |
+| `GET /api/telegram/avatar` | 获取当前登录账号的小尺寸 JPEG 头像；未设置头像时返回 404，页面显示名字缩写 |
 | `POST /api/telegram/code`、`POST /api/telegram/sign-in`、`POST /api/telegram/password` | 依次发送 `{"phone":"+…"}`、`{"code":"…"}`、`{"password":"…"}`（仅两步验证时）；按响应的 `step` 切换页面 |
 | `GET /api/saved?before=0&kinds=video,photo,file,link` | 分页读取收藏，`kinds` 为逗号分隔的类型，缺省为 `video,link`；响应 `items`（附件带 `kind`）、`next_before` |
 | `GET /api/sync?page=1`、`POST /api/sync/settings` | 查看设置、调度和分页预览状态；保存 `{"enabled":false,"interval":60,"directory":"","kinds":["video","photo","file","link"]}` |

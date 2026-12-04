@@ -4,10 +4,47 @@ from unittest.mock import AsyncMock, call
 
 import pytest
 from telethon import errors
+from telethon.tl import types
 
 from app.config import Settings
 from app.media import Problem
 from app.telegram import Telegram
+
+
+def test_avatar_follows_current_account_and_photo(tmp_path):
+    tg = Telegram(Settings("", tmp_path, tmp_path, tmp_path, 123, "a" * 32))
+    user = types.User(1, first_name="Test", photo=types.UserProfilePhoto(photo_id=2**62, dc_id=1))
+    jpeg = b"\xff\xd8\xffimage"
+    client = SimpleNamespace(get_me=AsyncMock(return_value=user), download_profile_photo=AsyncMock(return_value=jpeg),
+                             disconnect=AsyncMock(), is_connected=lambda: True, log_out=AsyncMock())
+    tg.client = client
+
+    async def run():
+        assert await tg.status() == {"step": "ready", "name": "Test", "avatar_version": str(2**62)}
+        client.download_profile_photo.assert_not_awaited()
+        assert await tg.avatar() == await tg.avatar() == jpeg
+        client.download_profile_photo.assert_awaited_once_with(user, file=bytes, download_big=False)
+        user.photo = types.UserProfilePhoto(photo_id=3, dc_id=1)
+        assert await tg.avatar() == jpeg
+        user.id = 4
+        assert await tg.avatar() == jpeg
+        assert client.download_profile_photo.await_count == 3
+        user.photo = types.UserProfilePhotoEmpty()
+        assert "avatar_version" not in await tg.status()
+        with pytest.raises(Problem, match="没有头像"):
+            await tg.avatar()
+        user.photo = types.UserProfilePhoto(photo_id=3, dc_id=1)
+        client.download_profile_photo.return_value = b"not a jpeg"
+        with pytest.raises(Problem, match="无法获取"):
+            await tg.avatar()
+        client.download_profile_photo.return_value = jpeg
+        assert await tg.avatar() == jpeg
+        await tg.logout()
+        assert tg.avatar_cache is None
+        with pytest.raises(Problem, match="需要先登录"):
+            await tg.avatar()
+
+    asyncio.run(run())
 
 
 def test_phone_code_and_two_step_password(tmp_path):

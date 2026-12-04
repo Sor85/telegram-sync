@@ -28,7 +28,7 @@ type AppPhase =
   | { kind: "locked" }
   | { kind: "setup" }
   | { kind: "telegram"; status: TelegramStatus }
-  | { kind: "ready"; name: string }
+  | { kind: "ready"; account: TelegramStatus }
 
 export function App() {
   const [phase, setPhase] = useState<AppPhase>({ kind: "loading" })
@@ -44,7 +44,7 @@ export function App() {
       }
       const tg = await api.telegram()
       if (tg.step === "ready") {
-        return { kind: "ready", name: tg.name || "Telegram" }
+        return { kind: "ready", account: tg }
       }
       return { kind: "telegram", status: tg }
     } catch (err) {
@@ -87,7 +87,7 @@ export function App() {
 
   const handleTelegramChange = useCallback((next: TelegramStatus) => {
     if (next.step === "ready") {
-      setPhase({ kind: "ready", name: next.name || "Telegram" })
+      setPhase({ kind: "ready", account: next })
     } else {
       setPhase({ kind: "telegram", status: next })
     }
@@ -151,7 +151,8 @@ export function App() {
 
         {phase.kind === "ready" && (
           <Workspace
-            accountName={phase.name}
+            accountName={phase.account.name || "Telegram"}
+            accountAvatar={phase.account.avatar_version && api.telegramAvatarUrl(phase.account.avatar_version)}
             onLock={() => void handleLock()}
             onTelegramStatus={handleTelegramChange}
             onTelegramReset={() => void bootstrap()}

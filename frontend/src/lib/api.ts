@@ -1,6 +1,6 @@
 export type TelegramStep = "unconfigured" | "phone" | "code" | "password" | "ready"
 
-export type TelegramStatus = { step: TelegramStep; name?: string }
+export type TelegramStatus = { step: TelegramStep; name?: string; avatar_version?: string }
 
 export type RuntimeSettings = {
   api_id: number | null
@@ -151,6 +151,7 @@ export const api = {
     allow_protected?: boolean
   }) => post<SettingsSaveResult>("/api/settings", payload),
   telegram: () => request<TelegramStatus>("/api/telegram"),
+  telegramAvatarUrl: (version: string) => `/api/telegram/avatar?v=${encodeURIComponent(version)}`,
   logoutTelegram: () => post<TelegramStatus>("/api/telegram/logout"),
   sendCode: (phone: string) => post<TelegramStatus>("/api/telegram/code", { phone }),
   signIn: (code: string) => post<TelegramStatus>("/api/telegram/sign-in", { code }),

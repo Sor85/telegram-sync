@@ -16,6 +16,7 @@ import {
 } from "@tabler/icons-react"
 import { toast } from "sonner"
 
+import { AccountAvatar } from "@/components/account-avatar"
 import { SyncCard } from "@/components/sync-card"
 import { useTheme } from "@/components/theme-provider"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -30,7 +31,6 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
-import { Avatar, AvatarBadge, AvatarFallback } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -57,20 +57,15 @@ const WORKER_OPTIONS = [
   { value: "4", label: "4 路", hint: "最高并发，密集下载可能触发限流" },
 ]
 
-function initials(name: string) {
-  const parts = name.trim().split(/\s+/).filter(Boolean)
-  if (parts.length === 0) return "TG"
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
-  return (parts[0][0] + parts[1][0]).toUpperCase()
-}
-
 export function SettingsPanel({
   accountName,
+  accountAvatar,
   onLock,
   onTelegramStatus,
   onViewQueue,
 }: {
   accountName: string
+  accountAvatar?: string
   onLock: () => void
   onTelegramStatus: (next: TelegramStatus) => void
   onViewQueue: () => void
@@ -477,12 +472,7 @@ export function SettingsPanel({
                 <CardContent className="flex flex-col gap-4 px-6 pb-5">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
-                      <Avatar size="lg">
-                        <AvatarFallback className="bg-primary/12 font-medium text-primary">
-                          {initials(accountName)}
-                        </AvatarFallback>
-                        <AvatarBadge className="bg-success" />
-                      </Avatar>
+                      <AccountAvatar name={accountName} src={accountAvatar} size="lg" />
                       <div className="flex flex-col">
                         <span className="text-sm font-medium text-foreground">{accountName}</span>
                         <span className="text-xs text-muted-foreground">

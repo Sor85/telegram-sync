@@ -8,6 +8,7 @@ import {
 } from "@tabler/icons-react"
 import { motion } from "motion/react"
 
+import { AccountAvatar } from "@/components/account-avatar"
 import { BrandMark } from "@/components/brand"
 import { LinksPanel } from "@/components/links-panel"
 import { QueuePanel } from "@/components/queue-panel"
@@ -25,7 +26,6 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
-import { Avatar, AvatarBadge, AvatarFallback } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -41,20 +41,15 @@ const PRIMARY_NAV: { key: ViewKey; label: string; icon: typeof IconDownload }[] 
   { key: "links", label: "链接解析", icon: IconLink },
 ]
 
-function initials(name: string) {
-  const parts = name.trim().split(/\s+/).filter(Boolean)
-  if (parts.length === 0) return "TG"
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
-  return (parts[0][0] + parts[1][0]).toUpperCase()
-}
-
 export function Workspace({
   accountName,
+  accountAvatar,
   onLock,
   onTelegramStatus,
   onTelegramReset,
 }: {
   accountName: string
+  accountAvatar?: string
   onLock: () => void
   onTelegramStatus: (next: TelegramStatus) => void
   onTelegramReset: () => void
@@ -173,6 +168,7 @@ export function Workspace({
       {view === "settings" && (
         <SettingsPanel
           accountName={accountName}
+          accountAvatar={accountAvatar}
           onLock={onLock}
           onTelegramStatus={onTelegramStatus}
           onViewQueue={handleEnqueued}
@@ -214,12 +210,7 @@ export function Workspace({
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2 rounded-xl bg-background/70 p-2 ring-1 ring-border/65 dark:bg-card/55">
               <div className="flex min-w-0 items-center gap-2.5">
-                <Avatar size="default">
-                  <AvatarFallback className="bg-primary/12 text-xs font-medium text-primary">
-                    {initials(accountName)}
-                  </AvatarFallback>
-                  <AvatarBadge className="bg-success" />
-                </Avatar>
+                <AccountAvatar name={accountName} src={accountAvatar} />
                 <div className="flex min-w-0 flex-col">
                   <span className="truncate text-xs font-medium text-foreground">
                     {accountName}

@@ -220,6 +220,10 @@ def create_app(settings: Settings, telegram=None):
     async def telegram_status():
         return await tg(telegram.status())
 
+    @private.get("/telegram/avatar")
+    async def telegram_avatar():
+        return Response(await tg(telegram.avatar()), media_type="image/jpeg")
+
     @private.post("/telegram/logout")
     async def telegram_logout(request: Request):
         if not hasattr(telegram, "logout"):

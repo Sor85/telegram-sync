@@ -29,6 +29,9 @@ class FakeTelegram:
     async def status(self):
         return {"step": "ready"}
 
+    async def avatar(self):
+        return b"\xff\xd8\xffmock"
+
     kinds = None
 
     async def saved(self, before, kinds):
@@ -71,6 +74,19 @@ def wait_for(client, status):
             return jobs[0]
         time.sleep(0.02)
     raise AssertionError(jobs)
+
+
+def test_avatar_requires_web_unlock_and_is_not_cached(tmp_path):
+    client, _ = setup(tmp_path, FakeTelegram())
+    with client:
+        assert client.get("/api/telegram/avatar").status_code == 401
+        unlock(client)
+        response = client.get("/api/telegram/avatar?v=123")
+        assert response.status_code == 200
+        assert response.content == b"\xff\xd8\xffmock"
+        assert response.headers["content-type"] == "image/jpeg"
+        assert response.headers["cache-control"] == "no-store"
+        assert response.headers["x-content-type-options"] == "nosniff"
 
 
 def test_web_access_and_request_source(tmp_path):
