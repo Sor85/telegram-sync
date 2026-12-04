@@ -84,6 +84,9 @@ class SyncSettings:
     interval: int = 60
     directory: str = ""
     kinds: tuple[str, ...] = ("video", "photo", "file", "link")
+    # Saved message id the sync starts from (inclusive); 0 means the whole history.
+    start: int = 0
+    start_note: str = ""
 
 
 def sync_directory(settings: Settings, directory: str) -> Path:
@@ -114,14 +117,20 @@ def parse_sync(raw: dict) -> SyncSettings:
     interval = raw.get("interval")
     directory = raw.get("directory")
     kinds = raw.get("kinds")
+    start = raw.get("start", 0)
+    note = raw.get("start_note", "")
     if (
         not isinstance(enabled, bool) or type(interval) is not int or not 1 <= interval <= 1440
         or not isinstance(directory, str) or len(directory) > 4096 or "\x00" in directory
         or not isinstance(kinds, (list, tuple)) or not 1 <= len(kinds) <= len(SYNC_KINDS)
         or any(kind not in SYNC_KINDS for kind in kinds)
+        or type(start) is not int or not 0 <= start < 2**31 or not isinstance(note, str) or len(note) > 200
     ):
         raise Problem("同步设置无效。", 422)
-    return SyncSettings(enabled, interval, directory.strip(), tuple(kind for kind in SYNC_KINDS if kind in kinds))
+    return SyncSettings(
+        enabled, interval, directory.strip(), tuple(kind for kind in SYNC_KINDS if kind in kinds),
+        start, note.strip() if start else "",
+    )
 
 
 class RuntimeConfig:

@@ -6,6 +6,7 @@ import {
   IconClockPlay,
   IconEye,
   IconFile,
+  IconFlag,
   IconFolder,
   IconHistory,
   IconLink,
@@ -16,6 +17,7 @@ import {
 } from "@tabler/icons-react"
 import { toast } from "sonner"
 
+import { startNote, StartMessageDialog } from "@/components/start-message-dialog"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -131,6 +133,7 @@ export function SyncPanel({
   const [action, setAction] = useState<"save" | "preview" | "confirm" | "discard" | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [fetchError, setFetchError] = useState<string | null>(null)
+  const [pickingStart, setPickingStart] = useState(false)
   const visible = usePageVisible()
 
   useEffect(() => {
@@ -171,7 +174,8 @@ export function SyncPanel({
       (draft.enabled !== status.settings.enabled ||
         draft.interval !== status.settings.interval ||
         draft.directory.trim() !== status.settings.directory ||
-        draft.kinds.join() !== status.settings.kinds.join())
+        draft.kinds.join() !== status.settings.kinds.join() ||
+        draft.start !== status.settings.start)
   )
   const invalid =
     !settings ||
@@ -313,7 +317,7 @@ export function SyncPanel({
             )}
           </div>
           <p className="text-xs text-muted-foreground">
-            首次扫描全部收藏，之后仅处理新增消息。手动同步在预览确认后入队。
+            首次扫描全部收藏或从起始消息开始，之后仅处理新增消息。手动同步在预览确认后入队。
           </p>
         </div>
 
@@ -568,7 +572,68 @@ export function SyncPanel({
                               至少选择一项。链接指向的附件按所选类型处理；只选链接时处理全部类型。
                             </FieldDescription>
                           </Field>
+
+                          <Field data-disabled={!!action}>
+                            <FieldLabel id="sync-start-label">起始消息</FieldLabel>
+                            <div
+                              role="group"
+                              aria-labelledby="sync-start-label"
+                              className="flex items-center gap-2 rounded-xl bg-background/70 px-3 py-2 ring-1 ring-input"
+                            >
+                              <IconFlag className="size-4 shrink-0 text-muted-foreground" />
+                              <div className="flex min-w-0 flex-1 flex-col">
+                                {settings.start ? (
+                                  <>
+                                    <span className="truncate text-xs font-medium text-foreground">
+                                      {settings.start_note || "已选择收藏消息"}
+                                    </span>
+                                    <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                                      #{settings.start} 及之后
+                                    </span>
+                                  </>
+                                ) : (
+                                  <span className="text-xs text-muted-foreground">全部收藏</span>
+                                )}
+                              </div>
+                              {settings.start > 0 && (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-xs"
+                                  aria-label="清除起始消息"
+                                  disabled={!!action}
+                                  onClick={() => setDraft({ ...settings, start: 0, start_note: "" })}
+                                >
+                                  <IconX />
+                                </Button>
+                              )}
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="xs"
+                                disabled={!!action}
+                                onClick={() => setPickingStart(true)}
+                              >
+                                {settings.start ? "更换" : "选择"}
+                              </Button>
+                            </div>
+                            <FieldDescription className="text-xs leading-relaxed">
+                              只同步所选消息及之后的收藏，更早的消息不处理。已同步的进度不会回退。
+                            </FieldDescription>
+                          </Field>
                         </FieldGroup>
+
+                        <StartMessageDialog
+                          open={pickingStart}
+                          kinds={settings.kinds}
+                          selected={settings.start}
+                          onOpenChange={setPickingStart}
+                          onTelegramReset={onTelegramReset}
+                          onSelect={(item) => {
+                            setDraft({ ...settings, start: item.id, start_note: startNote(item) })
+                            setPickingStart(false)
+                          }}
+                        />
 
                         {dirty && (
                           <div className="rounded-xl bg-warning/10 px-3 py-2 text-xs text-warning ring-1 ring-warning/20">
@@ -650,7 +715,11 @@ export function SyncPanel({
                               同步预览
                             </CardTitle>
                             <Badge variant="secondary" className="rounded-full text-[11px] font-normal">
-                              {preview.first ? "全量" : "增量"}
+                              {preview.start
+                                ? `从 #${preview.start} 开始`
+                                : preview.first
+                                  ? "全量"
+                                  : "增量"}
                             </Badge>
                             <span className="font-mono text-xs text-muted-foreground tabular-nums">
                               共 {preview.total} 项

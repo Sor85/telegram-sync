@@ -64,6 +64,8 @@ class SyncUpdate(BaseModel):
     interval: int = Field(ge=1, le=1440)
     directory: str = Field(max_length=4096)
     kinds: list[Literal["video", "photo", "file", "link"]] = Field(min_length=1, max_length=4)
+    start: int = Field(default=0, ge=0, le=MAX_ID)
+    start_note: str = Field(default="", max_length=200)
 
 
 class SyncConfirm(BaseModel):

@@ -65,7 +65,8 @@ def setup_sync(tmp_path, messages, kinds=None):
     directory.mkdir(exist_ok=True)
     settings = Settings(WEB_KEY, tmp_path / "data", tmp_path / "downloads", tmp_path / "frontend", sync_root=directory)
     tg = History(settings, messages)
-    payload = {"enabled": False, "interval": 60, "directory": str(directory), "kinds": kinds or ["video"]}
+    payload = {"enabled": False, "interval": 60, "directory": str(directory), "kinds": kinds or ["video"],
+               "start": 0, "start_note": ""}
     return TestClient(create_app(settings, tg)), tg, directory, payload
 
 
@@ -135,6 +136,29 @@ def test_preview_then_import_and_deduplicate(tmp_path):
         assert tg.pages[-1] == 6
         assert after["counts"]["complete"] == after["counts"]["download"] == 1
         assert [item["name"] for item in after["items"]] == ["new.mp4", "repeat-again.mp4"]
+
+
+def test_start_message_skips_older_history(tmp_path):
+    client, tg, _, payload = setup_sync(tmp_path, [saved(i, f"{i}.mp4") for i in range(1, 6)])
+    with client:
+        unlock(client)
+        assert client.post("/api/sync/settings", headers=POST, json={**payload, "start_note": "x"}).json()["start_note"] == ""
+        for start in (-1, 2**31):
+            assert client.post("/api/sync/settings", headers=POST, json={**payload, "start": start}).status_code == 422
+        start = {**payload, "start": 3, "start_note": "#3 起始"}
+        assert client.post("/api/sync/settings", headers=POST, json=start).json() == start
+        pending = preview(client)["preview"]
+        assert tg.pages[-1] == 2 and pending["start"] == 3
+        assert [item["name"] for item in pending["items"]] == ["3.mp4", "4.mp4", "5.mp4"]
+        run_preview(client, pending).raise_for_status()
+        finished(client, 3)
+
+        # Moving the start before stored progress does not rescan history.
+        client.post("/api/sync/settings", headers=POST, json={**start, "start": 1}).raise_for_status()
+        tg.messages.append(saved(6, "6.mp4"))
+        pending = preview(client)["preview"]
+        assert tg.pages[-1] == 5 and pending["start"] == 0
+        assert [item["name"] for item in pending["items"]] == ["6.mp4"]
 
 
 def test_large_preview_is_paginated_and_uses_a_snapshot(tmp_path):

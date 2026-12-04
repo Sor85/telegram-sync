@@ -43,6 +43,8 @@ export type SyncSettings = {
   interval: number
   directory: string
   kinds: SavedKind[]
+  start: number
+  start_note: string
 }
 
 export type SyncItemState = "download" | "existing" | "complete" | "queued" | "skipped"
@@ -54,6 +56,7 @@ export type SyncPreview = {
   expires: number
   directory: string
   first: boolean
+  start: number
   counts: Record<SyncItemState, number> & { repeated: number }
   total: number
   page_size: number

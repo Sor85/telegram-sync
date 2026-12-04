@@ -94,6 +94,7 @@ class SavedSync:
             "preview": None if preview is None else {
                 "token": preview.token, "expires": preview.expires, "directory": str(preview.plan.directory),
                 "first": preview.plan.previous == 0, "counts": preview.counts,
+                "start": preview.plan.settings.start if preview.plan.settings.start - 1 > preview.plan.previous else 0,
                 "items": preview.rows[offset:offset + PAGE_SIZE], "total": len(preview.rows), "page_size": PAGE_SIZE,
             },
         }
@@ -149,7 +150,8 @@ class SavedSync:
         client, account = await self.telegram.require()
         account = str(account)
         previous = self.jobs.sync_cursor((account, str(directory), ",".join(settings.kinds)))
-        cursor = previous
+        # The configured start message only skips older history; it never rewinds stored progress.
+        cursor = max(previous, settings.start - 1)
         head = await self.telegram.sync_head(client)
         records, errors, seen, links_seen = [], [], set(), set()
         repeated = 0
@@ -192,7 +194,7 @@ class SavedSync:
             if len(messages) < 100 or messages[-1].id > head:
                 break
         self.check_generation(generation)
-        return Plan(account, directory, settings, previous, max(previous, head), records, errors, repeated)
+        return Plan(account, directory, settings, previous, max(cursor, head), records, errors, repeated)
 
     def make_preview(self, plan: Plan) -> Preview:
         rows, downloads = [], set()
