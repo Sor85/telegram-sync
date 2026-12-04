@@ -9,7 +9,6 @@ import {
   IconEye,
   IconEyeOff,
   IconKey,
-  IconLock,
   IconLogout,
   IconMoon,
   IconPalette,
@@ -20,6 +19,7 @@ import {
 import { toast } from "sonner"
 
 import { AccountAvatar } from "@/components/account-avatar"
+import { PanelHeader } from "@/components/panel-header"
 import { useTheme } from "@/components/theme-provider"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
@@ -93,13 +93,11 @@ const THEME_OPTIONS = [
 export function SettingsPanel({
   accountName,
   accountAvatar,
-  onLock,
   onTelegramStatus,
   onOpenSync,
 }: {
   accountName: string
   accountAvatar?: string
-  onLock: () => void
   onTelegramStatus: (next: TelegramStatus) => void
   onOpenSync?: () => void
 }) {
@@ -216,25 +214,22 @@ export function SettingsPanel({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border/75 bg-card/65 px-6 py-4 backdrop-blur-sm">
-        <div className="flex flex-col gap-0.5">
-          <h1 className="text-lg font-semibold tracking-tight text-foreground">设置</h1>
-          <p className="text-xs text-muted-foreground">
-            管理账号安全、Telegram API 凭据、下载引擎并发、受保护内容与界面外观，修改后实时生效。
-          </p>
-        </div>
-
-        {onOpenSync && (
-          <Button type="button" variant="outline" size="sm" onClick={onOpenSync}>
-            <IconClockPlay data-icon="inline-start" />
-            收藏夹自动同步
-            <IconArrowRight data-icon="inline-end" />
-          </Button>
-        )}
-      </header>
+      <PanelHeader
+        title="设置"
+        description="管理 Telegram 账号与 API 凭据、下载引擎并发、受保护内容及界面外观，修改后实时生效。"
+        actions={
+          onOpenSync && (
+            <Button type="button" variant="outline" size="sm" onClick={onOpenSync}>
+              <IconClockPlay data-icon="inline-start" />
+              收藏夹自动同步
+              <IconArrowRight data-icon="inline-end" />
+            </Button>
+          )
+        }
+      />
 
       <ScrollArea className="min-h-0 flex-1">
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-6 py-5 pr-7">
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 py-4 sm:px-6 sm:py-5 sm:pr-7">
           {loadError && (
             <Alert variant="destructive" className="rounded-xl">
               <AlertDescription>{loadError}</AlertDescription>
@@ -251,10 +246,8 @@ export function SettingsPanel({
             <>
               <Card className="gap-0 rounded-2xl border-0 bg-card py-0 shadow-[0_1px_2px_rgba(0,0,0,0.03)] ring-1 ring-border/80">
                 <CardHeader className="px-6 pt-5 pb-2">
-                  <CardTitle className="text-sm font-semibold">账号与访问安全</CardTitle>
-                  <CardDescription className="text-xs">
-                    管理当前 Telegram 用户会话和浏览器访问权限。
-                  </CardDescription>
+                  <CardTitle className="text-sm font-semibold">Telegram 账号</CardTitle>
+                  <CardDescription className="text-xs">当前登录的 Telegram 会话。</CardDescription>
                 </CardHeader>
                 <CardContent className="flex flex-col gap-4 px-6 py-4">
                   <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-muted/35 p-3.5 ring-1 ring-border/60">
@@ -295,21 +288,6 @@ export function SettingsPanel({
                         </AlertDialogFooter>
                       </AlertDialogContent>
                     </AlertDialog>
-                  </div>
-
-                  <Separator className="opacity-70" />
-
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex flex-col gap-0.5">
-                      <span className="text-sm font-medium text-foreground">锁定浏览器访问</span>
-                      <span className="text-xs text-muted-foreground">
-                        清除当前浏览器的 HttpOnly Cookie，不影响后台队列运行。
-                      </span>
-                    </div>
-                    <Button variant="outline" size="sm" onClick={onLock}>
-                      <IconLock data-icon="inline-start" />
-                      立即锁定
-                    </Button>
                   </div>
                 </CardContent>
               </Card>

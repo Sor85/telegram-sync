@@ -18,6 +18,7 @@ import {
 import { toast } from "sonner"
 
 import type { ViewKey } from "@/components/workspace"
+import { PanelHeader } from "@/components/panel-header"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -80,11 +81,14 @@ const FILTER_TABS: {
 ]
 
 export function QueuePanel({
+  shown = true,
   refreshToken,
   onCountsChange,
   onTelegramReset,
   onNavigate,
 }: {
+  // The workspace keeps this panel mounted for the nav badge; hidden panels poll slower.
+  shown?: boolean
   refreshToken: number
   onCountsChange?: (counts: Record<JobStatus, number>) => void
   onTelegramReset: () => void
@@ -223,18 +227,18 @@ export function QueuePanel({
     return () => {
       active = false
     }
-  }, [applyFirstPage, onTelegramReset, refreshToken, visible])
+  }, [applyFirstPage, onTelegramReset, refreshToken, shown, visible])
 
   const hasActive = counts.downloading > 0 || counts.queued > 0
 
   useEffect(() => {
     if (!visible) return
-    const delay = hasActive ? 1200 : 5000
+    const delay = shown ? (hasActive ? 1200 : 5000) : hasActive ? 4000 : 15000
     const timer = window.setInterval(() => {
       void fetchFirstPage()
     }, delay)
     return () => window.clearInterval(timer)
-  }, [fetchFirstPage, hasActive, visible])
+  }, [fetchFirstPage, hasActive, shown, visible])
 
   async function loadMore() {
     const nextPage = page + 1
@@ -304,58 +308,72 @@ export function QueuePanel({
   )
 
   const hasFilterOrQuery = filter !== "all" || query.trim().length > 0
+  // Filters only see loaded pages, so matching jobs may still sit in older records.
+  const unloadedMatches = filter !== "all" && hasMore && !query.trim() ? counts[filter] : 0
+  const filterLabel = FILTER_TABS.find((tab) => tab.key === filter)?.label
+
+  const loadMoreButton = (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      className="rounded-xl"
+      disabled={loadingMore}
+      onClick={() => void loadMore()}
+    >
+      {loadingMore && <Spinner data-icon="inline-start" />}
+      {loadingMore ? "正在加载" : "加载更早的记录"}
+    </Button>
+  )
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border/75 bg-card/65 px-6 py-4 backdrop-blur-sm">
-        <div className="flex flex-col gap-0.5">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-lg font-semibold tracking-tight text-foreground">传输队列</h1>
-            {hasActive && (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/12 px-2.5 py-0.5 text-xs font-medium text-primary tabular-nums">
-                <span className="size-1.5 animate-pulse rounded-full bg-primary" />
-                正在同步
-                {aggregateSpeed > 0 && ` · ${formatBytes(aggregateSpeed)}/s`}
-              </span>
+      <PanelHeader
+        title="传输队列"
+        badges={
+          hasActive && (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/12 px-2.5 py-0.5 text-xs font-medium text-primary tabular-nums">
+              <span className="size-1.5 animate-pulse rounded-full bg-primary" />
+              正在同步
+              {aggregateSpeed > 0 && ` · ${formatBytes(aggregateSpeed)}/s`}
+            </span>
+          )
+        }
+        description={`共 ${totalCount} 条记录，按账号与文件 ID 自动去重。`}
+        actions={
+          <>
+            {onNavigate && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => onNavigate("links")}
+                className="text-muted-foreground hover:text-foreground"
+              >
+                <IconLink data-icon="inline-start" />
+                解析链接
+              </Button>
             )}
-          </div>
-          <p className="text-xs text-muted-foreground">
-            共 {totalCount} 条记录，按账号与文件 ID 自动去重。
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {onNavigate && (
             <Button
               type="button"
-              variant="ghost"
+              variant="outline"
               size="sm"
-              onClick={() => onNavigate("links")}
-              className="text-muted-foreground hover:text-foreground"
+              disabled={refreshing}
+              onClick={handleManualRefresh}
             >
-              <IconLink data-icon="inline-start" />
-              解析链接
+              {refreshing ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <IconRefresh data-icon="inline-start" />
+              )}
+              刷新
             </Button>
-          )}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={refreshing}
-            onClick={handleManualRefresh}
-          >
-            {refreshing ? (
-              <Spinner data-icon="inline-start" />
-            ) : (
-              <IconRefresh data-icon="inline-start" />
-            )}
-            刷新
-          </Button>
-        </div>
-      </header>
+          </>
+        }
+      />
 
       <ScrollArea className="min-h-0 flex-1">
-        <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 px-6 py-5 pr-7">
+        <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 px-4 py-4 sm:px-6 sm:py-5 sm:pr-7">
           <section className="overflow-hidden rounded-2xl bg-card shadow-[0_1px_2px_rgba(0,0,0,0.03)] ring-1 ring-border/80">
             {totalCount > 0 && (
               <div className="flex h-1 w-full overflow-hidden bg-muted/60">
@@ -470,27 +488,36 @@ export function QueuePanel({
                   <IconInbox />
                 </EmptyMedia>
                 <EmptyTitle>
-                  {hasFilterOrQuery ? "当前筛选条件下没有任务" : "队列暂无任务"}
+                  {unloadedMatches > 0
+                    ? `已加载记录中没有「${filterLabel}」任务`
+                    : hasFilterOrQuery
+                      ? "当前筛选条件下没有任务"
+                      : "队列暂无任务"}
                 </EmptyTitle>
                 <EmptyDescription>
-                  {hasFilterOrQuery
-                    ? "重置状态筛选或关键词可恢复全部已加载记录。"
-                    : "在「收藏夹」勾选附件或前往「链接解析」提交链接即可开始下载。"}
+                  {unloadedMatches > 0
+                    ? `共有 ${unloadedMatches} 条「${filterLabel}」任务，位于更早的记录中。`
+                    : hasFilterOrQuery
+                      ? "重置状态筛选或关键词可恢复全部已加载记录。"
+                      : "在「收藏夹」勾选附件或前往「链接解析」提交链接即可开始下载。"}
                 </EmptyDescription>
               </EmptyHeader>
               <EmptyContent>
                 {hasFilterOrQuery ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setFilter("all")
-                      setQuery("")
-                    }}
-                  >
-                    显示全部
-                  </Button>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {hasMore && loadMoreButton}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setFilter("all")
+                        setQuery("")
+                      }}
+                    >
+                      显示全部
+                    </Button>
+                  </div>
                 ) : (
                   onNavigate && (
                     <div className="flex flex-wrap items-center justify-center gap-2">
@@ -751,21 +778,7 @@ export function QueuePanel({
                 </section>
               )}
 
-              {hasMore && (
-                <div className="flex justify-center pt-1 pb-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="rounded-xl"
-                    disabled={loadingMore}
-                    onClick={() => void loadMore()}
-                  >
-                    {loadingMore && <Spinner data-icon="inline-start" />}
-                    {loadingMore ? "正在加载" : "加载更早的记录"}
-                  </Button>
-                </div>
-              )}
+              {hasMore && <div className="flex justify-center pt-1 pb-2">{loadMoreButton}</div>}
             </>
           )}
         </div>

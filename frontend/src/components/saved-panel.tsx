@@ -17,6 +17,7 @@ import { AnimatePresence, motion } from "motion/react"
 import { toast } from "sonner"
 
 import { EnqueueFeedback } from "@/components/enqueue-feedback"
+import { PanelHeader } from "@/components/panel-header"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -366,22 +367,17 @@ export function SavedPanel({
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-      <header className="flex shrink-0 flex-col gap-3.5 border-b border-border/75 bg-card/65 px-6 py-4 backdrop-blur-sm">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-col gap-0.5">
-            <div className="flex items-center gap-2.5">
-              <h1 className="text-lg font-semibold tracking-tight text-foreground">收藏夹</h1>
-              <span className="rounded-full bg-muted px-2 py-0.5 font-mono text-[11px] font-medium text-muted-foreground tabular-nums">
-                已加载 {items.length}
-              </span>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              按类型浏览 Saved Messages 中的附件和消息链接，支持单条快捷入队或批量挑选。
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative w-48 sm:w-56">
+      <PanelHeader
+        title="收藏夹"
+        badges={
+          <span className="rounded-full bg-muted px-2 py-0.5 font-mono text-[11px] font-medium text-muted-foreground tabular-nums">
+            已加载 {items.length}
+          </span>
+        }
+        description="按类型浏览 Saved Messages 中的附件和消息链接，支持单条快捷入队或批量挑选。"
+        actions={
+          <>
+            <div className="relative w-full min-[480px]:w-56">
               <IconSearch className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={query}
@@ -423,9 +419,9 @@ export function SavedPanel({
               )}
               刷新
             </Button>
-          </div>
-        </div>
-
+          </>
+        }
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <ToggleGroup
             type="multiple"
@@ -468,10 +464,10 @@ export function SavedPanel({
             </Button>
           )}
         </div>
-      </header>
+      </PanelHeader>
 
       <ScrollArea className="min-h-0 flex-1">
-        <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-6 py-5 pr-7 pb-24">
+        <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-4 pt-4 pb-24 sm:px-6 sm:pt-5 sm:pr-7">
           {feedback && <EnqueueFeedback result={feedback} onDismiss={() => setFeedback(null)} />}
 
           {error && (

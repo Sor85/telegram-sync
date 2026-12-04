@@ -8,12 +8,10 @@ import { cn } from "@/lib/utils"
 
 export function CenteredScreen({
   children,
-  actions,
   maxWidthClass = "max-w-[460px]",
   hideBrand = false,
 }: {
   children: ReactNode
-  actions?: ReactNode
   maxWidthClass?: string
   hideBrand?: boolean
 }) {
@@ -45,10 +43,7 @@ export function CenteredScreen({
               </>
             )}
           </div>
-          <div className="flex items-center gap-1.5">
-            {actions}
-            <ThemeToggle />
-          </div>
+          <ThemeToggle />
         </header>
 
         <motion.div

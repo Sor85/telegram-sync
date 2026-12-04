@@ -145,7 +145,6 @@ export const api = {
   setupAccess: (key: string, confirmation: string) =>
     post<{ authorized: boolean }>("/api/session/setup", { key, confirmation }),
   unlock: (key: string) => post<{ authorized: boolean }>("/api/session/unlock", { key }),
-  lock: () => post<{ authorized: boolean }>("/api/session/lock"),
   settings: () => request<RuntimeSettings>("/api/settings"),
   saveSettings: (payload: {
     api_id?: string | number

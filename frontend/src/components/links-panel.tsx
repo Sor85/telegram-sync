@@ -11,6 +11,7 @@ import {
 import { toast } from "sonner"
 
 import { EnqueueFeedback } from "@/components/enqueue-feedback"
+import { PanelHeader } from "@/components/panel-header"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -91,30 +92,27 @@ export function LinksPanel({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border/75 bg-card/65 px-6 py-4 backdrop-blur-sm">
-        <div className="flex flex-col gap-0.5">
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-lg font-semibold tracking-tight text-foreground">链接解析</h1>
-            {links.length > 0 && (
-              <span className="rounded-full bg-kind-link/12 px-2.5 py-0.5 font-mono text-[11px] font-medium text-kind-link tabular-nums">
-                已识别 {links.length} 条
-              </span>
-            )}
-          </div>
-          <p className="text-xs text-muted-foreground">
-            粘贴一条或多条 Telegram 消息链接，或直接粘贴整段包含链接的转发文本。
-          </p>
-        </div>
-
-        <span className="hidden items-center gap-1.5 rounded-lg bg-muted/70 px-2.5 py-1 font-mono text-[11px] text-muted-foreground sm:inline-flex">
-          Ctrl / ⌘ + Enter 快速提交
-        </span>
-      </header>
+      <PanelHeader
+        title="链接解析"
+        badges={
+          links.length > 0 && (
+            <span className="rounded-full bg-kind-link/12 px-2.5 py-0.5 font-mono text-[11px] font-medium text-kind-link tabular-nums">
+              已识别 {links.length} 条
+            </span>
+          )
+        }
+        description="粘贴一条或多条 Telegram 消息链接，或直接粘贴整段包含链接的转发文本。"
+        actions={
+          <span className="hidden items-center gap-1.5 rounded-lg bg-muted/70 px-2.5 py-1 font-mono text-[11px] text-muted-foreground sm:inline-flex">
+            Ctrl / ⌘ + Enter 快速提交
+          </span>
+        }
+      />
 
       <ScrollArea className="min-h-0 flex-1">
         <form
           onSubmit={handleSubmit}
-          className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-6 py-5 pr-7"
+          className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-4 py-4 sm:px-6 sm:py-5 sm:pr-7"
         >
           {feedback && <EnqueueFeedback result={feedback} onDismiss={() => setFeedback(null)} />}
 

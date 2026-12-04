@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react"
 import { IconAlertTriangle, IconRefresh } from "@tabler/icons-react"
 import { MotionConfig } from "motion/react"
-import { toast } from "sonner"
 
 import { CenteredScreen } from "@/components/centered-screen"
 import { TelegramAuthScreen } from "@/components/telegram-auth-screen"
@@ -76,15 +75,6 @@ export function App() {
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
   }, [])
 
-  const handleLock = useCallback(async () => {
-    try {
-      await api.lock()
-    } catch (err) {
-      toast.error((err as Error).message)
-    }
-    setPhase({ kind: "locked" })
-  }, [])
-
   const handleTelegramChange = useCallback((next: TelegramStatus) => {
     if (next.step === "ready") {
       setPhase({ kind: "ready", account: next })
@@ -150,11 +140,7 @@ export function App() {
         )}
 
         {phase.kind === "telegram" && (
-          <TelegramAuthScreen
-            status={phase.status}
-            onStatusChange={handleTelegramChange}
-            onLock={() => void handleLock()}
-          />
+          <TelegramAuthScreen status={phase.status} onStatusChange={handleTelegramChange} />
         )}
 
         {phase.kind === "ready" && (
@@ -163,7 +149,6 @@ export function App() {
             accountAvatar={
               phase.account.avatar_version && api.telegramAvatarUrl(phase.account.avatar_version)
             }
-            onLock={() => void handleLock()}
             onTelegramStatus={handleTelegramChange}
             onTelegramReset={() => void bootstrap()}
           />

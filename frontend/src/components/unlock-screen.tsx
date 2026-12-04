@@ -141,7 +141,7 @@ export function UnlockScreen({
                 <FieldDescription className="text-xs">
                   {setupRequired
                     ? "密钥以加盐哈希形式保存在服务端，重启后仍然生效，不保存明文。"
-                    : "仅在本地浏览器写入 HttpOnly Cookie，锁定不会停止后台下载。"}
+                    : "解锁后仅在当前浏览器写入 HttpOnly Cookie。"}
                 </FieldDescription>
               </Field>
 

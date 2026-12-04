@@ -30,7 +30,7 @@
 
 页面设置的访问密钥以加盐 scrypt 哈希保存到 `DATA_DIR/web-access.json`（权限 `0600`），不保存明文，重启后仍然有效；该文件不通过设置接口回传。首次初始化只允许成功一次，完成前所有业务接口均禁止未认证访问。未设置密钥的实例只应在可信网络启动并立即完成初始化，避免其他访问者抢先设置。文件损坏或无法读取时拒绝启动，不会自动恢复为可初始化状态。
 
-**安全**：`telegram.session` 相当于已登录凭据；不要分享、提交或把它挂到公开目录。局域网的 HTTP 不加密，只在可信网络使用。远程访问应走 VPN 或 HTTPS 反代；HTTPS 反代场景将 `SECURE_COOKIE` 设为 `1`，并限制 WebUI 端口的直接访问（同机反代可设 `WEB_BIND=127.0.0.1`）。WebUI 的「锁定」只清除当前浏览器的访问 Cookie，不会断开 Telegram 或停止后台任务。
+**安全**：`telegram.session` 相当于已登录凭据；不要分享、提交或把它挂到公开目录。局域网的 HTTP 不加密，只在可信网络使用。远程访问应走 VPN 或 HTTPS 反代；HTTPS 反代场景将 `SECURE_COOKIE` 设为 `1`，并限制 WebUI 端口的直接访问（同机反代可设 `WEB_BIND=127.0.0.1`）。清除浏览器的站点 Cookie 后需重新输入访问密钥，不会断开 Telegram 或停止后台任务。
 
 ### 更新
 
@@ -78,7 +78,7 @@ npm run dev
 
 | 接口 | 用途 |
 | --- | --- |
-| `GET /api/session`、`POST /api/session/unlock`、`POST /api/session/lock` | 查询 `authorized` / `setup_required`、用 `{"key":"…"}` 解锁并设置 Cookie、清除 Cookie |
+| `GET /api/session`、`POST /api/session/unlock` | 查询 `authorized` / `setup_required`、用 `{"key":"…"}` 解锁并设置 Cookie |
 | `POST /api/session/setup` | 仅未设置密钥时可用，提交 `{"key":"…","confirmation":"…"}` 持久化密钥并自动解锁；已初始化或已预设环境密钥时返回 409 |
 | `GET /api/settings`、`POST /api/settings` | 读取和保存运行时设置（`api_id`、`api_hash`、`workers`、`allow_protected`），持久化至 `DATA_DIR/settings.json` 并立即生效 |
 | `GET /api/telegram`、`POST /api/telegram/logout` | 查询登录阶段：`unconfigured`、`phone`、`code`、`password`、`ready`；已登录且有头像时含 `avatar_version`；退出当前 Telegram 会话 |

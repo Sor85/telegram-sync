@@ -150,7 +150,7 @@ def test_batch_dedup_retry_and_file(tmp_path):
         assert response.headers["cache-control"] == "no-store"
         assert response.headers["content-type"] == "application/octet-stream"
         assert client.get(file_url, headers={"Range": "bytes=1-2"}).content == b"es"
-        assert client.post("/api/session/lock", headers=POST, json={}).status_code == 200
+        client.cookies.clear()
         assert client.get(file_url).status_code == 401
 
 

@@ -8,7 +8,6 @@ import {
   IconEye,
   IconEyeOff,
   IconKey,
-  IconLock,
   IconMessageCode,
   IconSettings,
   IconShieldLock,
@@ -45,11 +44,9 @@ const STEPS: { id: WizardStep; label: string; icon: typeof IconKey }[] = [
 export function TelegramAuthScreen({
   status,
   onStatusChange,
-  onLock,
 }: {
   status: TelegramStatus
   onStatusChange: (next: TelegramStatus) => void
-  onLock: () => void
 }) {
   const [editingApi, setEditingApi] = useState(false)
   const [apiId, setApiId] = useState("")
@@ -80,13 +77,6 @@ export function TelegramAuthScreen({
       alive = false
     }
   }, [activeStep])
-
-  const lockButton = (
-    <Button variant="ghost" size="sm" onClick={onLock}>
-      <IconLock data-icon="inline-start" />
-      锁定
-    </Button>
-  )
 
   async function handleSaveApi(event: FormEvent) {
     event.preventDefault()
@@ -192,7 +182,7 @@ export function TelegramAuthScreen({
   const ActiveIcon = STEPS[currentIndex]?.icon ?? IconKey
 
   return (
-    <CenteredScreen actions={lockButton} maxWidthClass="max-w-[500px]">
+    <CenteredScreen maxWidthClass="max-w-[500px]">
       <div className="mb-5 rounded-2xl bg-card/85 px-4 py-3.5 ring-1 ring-border/80 backdrop-blur-sm">
         <div className="flex items-center justify-between gap-2">
           {STEPS.map((step, index) => {

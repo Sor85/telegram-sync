@@ -44,7 +44,7 @@ def test_initial_setup_persists_and_unlocks_after_restart(tmp_path, key):
         response = client.post("/api/session/setup", json={"key": "different", "confirmation": "different"}, headers=POST)
         assert response.status_code == 409
         assert credential.read_bytes() == original_bytes
-        assert client.post("/api/session/lock", json={}, headers=POST).status_code == 200
+        client.cookies.clear()
         assert client.get("/api/jobs").status_code == 401
 
     with TestClient(create_app(config, FakeTelegram())) as client:

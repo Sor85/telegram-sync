@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react"
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import {
   IconArrowRight,
   IconCheck,
@@ -17,6 +17,7 @@ import {
 } from "@tabler/icons-react"
 import { toast } from "sonner"
 
+import { PanelHeader } from "@/components/panel-header"
 import { startNote, StartMessageDialog } from "@/components/start-message-dialog"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -117,10 +118,13 @@ const INTERVAL_PRESETS = [
 ]
 
 export function SyncPanel({
+  shown = true,
   onViewQueue,
   onStatusChange,
   onTelegramReset,
 }: {
+  // The workspace keeps this panel mounted for the nav badge; hidden panels poll slower.
+  shown?: boolean
   onViewQueue: () => void
   onStatusChange?: (status: SyncStatus) => void
   onTelegramReset: () => void
@@ -134,6 +138,7 @@ export function SyncPanel({
   const [error, setError] = useState<string | null>(null)
   const [fetchError, setFetchError] = useState<string | null>(null)
   const [pickingStart, setPickingStart] = useState(false)
+  const previewRef = useRef<HTMLDivElement>(null)
   const visible = usePageVisible()
 
   useEffect(() => {
@@ -157,7 +162,7 @@ export function SyncPanel({
         }
         setFetchError(apiErr.message)
       } finally {
-        if (active) timer = window.setTimeout(poll, 2000)
+        if (active) timer = window.setTimeout(poll, shown ? 2000 : 10000)
       }
     }
     void poll()
@@ -165,7 +170,7 @@ export function SyncPanel({
       active = false
       window.clearTimeout(timer)
     }
-  }, [visible, action, page, revision, onStatusChange, onTelegramReset])
+  }, [visible, shown, action, page, revision, onStatusChange, onTelegramReset])
 
   const settings = draft ?? status?.settings
   const dirty = Boolean(
@@ -192,6 +197,12 @@ export function SyncPanel({
     if (stateFilter === "all") return preview.items
     return preview.items.filter((item) => item.state === stateFilter)
   }, [preview, stateFilter])
+
+  function goToPage(next: number) {
+    setPage(next)
+    // Paging from the bottom of a long list should land on the first row of the new page.
+    previewRef.current?.scrollIntoView({ block: "start", behavior: "smooth" })
+  }
 
   async function act(kind: NonNullable<typeof action>, task: () => Promise<void>) {
     setAction(kind)
@@ -280,10 +291,10 @@ export function SyncPanel({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border/75 bg-card/65 px-6 py-4 backdrop-blur-sm">
-        <div className="flex flex-col gap-0.5">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-lg font-semibold tracking-tight text-foreground">自动同步</h1>
+      <PanelHeader
+        title="自动同步"
+        badges={
+          <>
             {status && (
               <Badge
                 variant={status.settings.enabled ? "secondary" : "outline"}
@@ -315,14 +326,11 @@ export function SyncPanel({
                 正在同步
               </span>
             )}
-          </div>
-          <p className="text-xs text-muted-foreground">
-            首次扫描全部收藏或从起始消息开始，之后仅处理新增消息。手动同步在预览确认后入队。
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {status?.phase === "previewing" ? (
+          </>
+        }
+        description="首次扫描全部收藏或从起始消息开始，之后仅处理新增消息。手动同步在预览确认后入队。"
+        actions={
+          status?.phase === "previewing" ? (
             <Button
               type="button"
               variant="outline"
@@ -347,12 +355,12 @@ export function SyncPanel({
               )}
               {preview ? "重新预览" : "预览同步"}
             </Button>
-          )}
-        </div>
-      </header>
+          )
+        }
+      />
 
       <ScrollArea className="min-h-0 flex-1">
-        <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-6 py-5 pr-7">
+        <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-4 py-4 sm:px-6 sm:py-5 sm:pr-7">
           {alertMessage && (
             <Alert variant="destructive" className="rounded-xl">
               <AlertDescription>{alertMessage}</AlertDescription>
@@ -672,7 +680,10 @@ export function SyncPanel({
                   </Card>
                 )}
 
-                <Card className="gap-0 rounded-2xl border-0 bg-card py-0 shadow-[0_1px_2px_rgba(0,0,0,0.03)] ring-1 ring-border/80">
+                <Card
+                  ref={previewRef}
+                  className="gap-0 rounded-2xl border-0 bg-card py-0 shadow-[0_1px_2px_rgba(0,0,0,0.03)] ring-1 ring-border/80"
+                >
                   {status?.phase === "previewing" ? (
                     <CardContent className="flex min-h-[360px] flex-col items-center justify-center gap-4 px-6 py-12 text-center">
                       <div className="flex size-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
@@ -851,7 +862,7 @@ export function SyncPanel({
                               variant="outline"
                               size="sm"
                               disabled={page <= 1}
-                              onClick={() => setPage(page - 1)}
+                              onClick={() => goToPage(page - 1)}
                             >
                               上一页
                             </Button>
@@ -863,7 +874,7 @@ export function SyncPanel({
                               variant="outline"
                               size="sm"
                               disabled={page >= totalPages}
-                              onClick={() => setPage(page + 1)}
+                              onClick={() => goToPage(page + 1)}
                             >
                               下一页
                             </Button>

@@ -1,13 +1,12 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useState, type ReactNode } from "react"
 import {
   IconBookmark,
   IconClockPlay,
   IconDownload,
   IconLink,
-  IconLock,
   IconSettings,
 } from "@tabler/icons-react"
-import { AnimatePresence, motion } from "motion/react"
+import { motion, type Variants } from "motion/react"
 
 import { AccountAvatar } from "@/components/account-avatar"
 import { BrandMark } from "@/components/brand"
@@ -17,21 +16,8 @@ import { SavedPanel } from "@/components/saved-panel"
 import { SettingsPanel } from "@/components/settings-panel"
 import { SyncPanel } from "@/components/sync-panel"
 import { ThemeToggle } from "@/components/theme-toggle"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog"
-import { Button } from "@/components/ui/button"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useMediaQuery } from "@/hooks/use-media-query"
-import { api, type JobStatus, type SyncStatus, type TelegramStatus } from "@/lib/api"
+import type { JobStatus, SyncStatus, TelegramStatus } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
 export type ViewKey = "queue" | "saved" | "sync" | "links" | "settings"
@@ -60,21 +46,38 @@ const SYSTEM_NAV: {
   icon: typeof IconDownload
 }[] = [{ key: "settings", label: "设置", shortLabel: "设置", icon: IconSettings }]
 
+// Hidden panels keep their layout (and scroll offsets) under visibility: hidden.
+const PANEL_VARIANTS: Variants = {
+  shown: {
+    opacity: 1,
+    y: 0,
+    visibility: "visible",
+    transition: { duration: 0.16, ease: [0.22, 1, 0.36, 1] },
+  },
+  hidden: {
+    opacity: 0,
+    y: 5,
+    transition: { duration: 0 },
+    transitionEnd: { visibility: "hidden" },
+  },
+}
+
 export function Workspace({
   accountName,
   accountAvatar,
-  onLock,
   onTelegramStatus,
   onTelegramReset,
 }: {
   accountName: string
   accountAvatar?: string
-  onLock: () => void
   onTelegramStatus: (next: TelegramStatus) => void
   onTelegramReset: () => void
 }) {
   const isDesktop = useMediaQuery("(min-width: 1024px)")
   const [view, setView] = useState<ViewKey>("queue")
+  // Panels mount on first visit and then stay mounted, so selections, drafts, filters
+  // and scroll positions survive switching. Queue and sync always run for the nav badges.
+  const [visited, setVisited] = useState<Set<ViewKey>>(() => new Set(["queue", "sync"]))
   const [refreshToken, setRefreshToken] = useState(0)
   const [counts, setCounts] = useState<Record<JobStatus, number>>({
     queued: 0,
@@ -87,18 +90,9 @@ export function Workspace({
     phase: "idle",
   })
 
-  useEffect(() => {
-    let active = true
-    api
-      .sync(1)
-      .then((data) => {
-        if (!active) return
-        setSyncBadge({ enabled: data.settings.enabled, phase: data.phase })
-      })
-      .catch(() => {})
-    return () => {
-      active = false
-    }
+  const navigate = useCallback((next: ViewKey) => {
+    setView(next)
+    setVisited((prev) => (prev.has(next) ? prev : new Set(prev).add(next)))
   }, [])
 
   const handleSyncStateChange = useCallback((status: SyncStatus) => {
@@ -111,11 +105,18 @@ export function Workspace({
 
   const handleEnqueued = useCallback(() => {
     setRefreshToken((prev) => prev + 1)
-    setView("queue")
-  }, [])
+    navigate("queue")
+  }, [navigate])
 
   const activeJobs = counts.downloading + counts.queued
   const syncBusy = syncBadge.phase !== "idle"
+
+  useEffect(() => {
+    document.title = activeJobs > 0 ? `(${activeJobs}) Telegram Sync` : "Telegram Sync"
+    return () => {
+      document.title = "Telegram Sync"
+    }
+  }, [activeJobs])
 
   const renderDesktopNavItem = (item: (typeof WORKSPACE_NAV)[number]) => {
     const Icon = item.icon
@@ -125,7 +126,7 @@ export function Workspace({
       <button
         key={item.key}
         type="button"
-        onClick={() => setView(item.key)}
+        onClick={() => navigate(item.key)}
         aria-current={active ? "page" : undefined}
         className={cn(
           "relative flex h-9 w-full items-center justify-between gap-2.5 rounded-xl px-3 text-[13.5px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -188,88 +189,71 @@ export function Workspace({
     )
   }
 
-  const lockDialog = (compact = false) => (
-    <AlertDialog>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <AlertDialogTrigger asChild>
-            <Button
-              variant="ghost"
-              size={compact ? "icon-sm" : "icon"}
-              aria-label="锁定访问"
-              className="text-muted-foreground hover:text-foreground"
-            >
-              <IconLock />
-            </Button>
-          </AlertDialogTrigger>
-        </TooltipTrigger>
-        <TooltipContent>锁定浏览器访问</TooltipContent>
-      </Tooltip>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>锁定当前浏览器访问</AlertDialogTitle>
-          <AlertDialogDescription>
-            锁定只清除当前浏览器的访问 Cookie，不会断开 Telegram 登录状态，也不会停止正在进行的后台下载任务。
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>取消</AlertDialogCancel>
-          <AlertDialogAction onClick={onLock}>确认锁定</AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  )
+  const panelSlot = (key: ViewKey, panel: ReactNode) => {
+    if (!visited.has(key)) return null
+    const shown = view === key
+    return (
+      <motion.div
+        key={key}
+        initial="hidden"
+        animate={shown ? "shown" : "hidden"}
+        variants={PANEL_VARIANTS}
+        inert={!shown}
+        aria-hidden={!shown || undefined}
+        className="absolute inset-0 flex min-h-0 flex-col overflow-hidden"
+      >
+        {panel}
+      </motion.div>
+    )
+  }
 
   const panelContent = (
-    <AnimatePresence mode="wait" initial={false}>
-      <motion.div
-        key={view}
-        initial={{ opacity: 0, y: 5 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0, y: -4 }}
-        transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
-        className="flex min-h-0 flex-1 flex-col overflow-hidden"
-      >
-        {view === "queue" && (
-          <QueuePanel
-            refreshToken={refreshToken}
-            onCountsChange={setCounts}
-            onTelegramReset={onTelegramReset}
-            onNavigate={setView}
-          />
-        )}
-        {view === "saved" && (
-          <SavedPanel
-            onEnqueued={handleEnqueued}
-            onTelegramReset={onTelegramReset}
-            onOpenSync={() => setView("sync")}
-          />
-        )}
-        {view === "sync" && (
-          <SyncPanel
-            onViewQueue={handleEnqueued}
-            onStatusChange={handleSyncStateChange}
-            onTelegramReset={onTelegramReset}
-          />
-        )}
-        {view === "links" && (
-          <LinksPanel
-            onEnqueued={handleEnqueued}
-            onTelegramReset={onTelegramReset}
-            onOpenSettings={() => setView("settings")}
-          />
-        )}
-        {view === "settings" && (
-          <SettingsPanel
-            accountName={accountName}
-            accountAvatar={accountAvatar}
-            onLock={onLock}
-            onTelegramStatus={onTelegramStatus}
-            onOpenSync={() => setView("sync")}
-          />
-        )}
-      </motion.div>
-    </AnimatePresence>
+    <div className="relative min-h-0 flex-1">
+      {panelSlot(
+        "queue",
+        <QueuePanel
+          shown={view === "queue"}
+          refreshToken={refreshToken}
+          onCountsChange={setCounts}
+          onTelegramReset={onTelegramReset}
+          onNavigate={navigate}
+        />
+      )}
+      {panelSlot(
+        "saved",
+        <SavedPanel
+          onEnqueued={handleEnqueued}
+          onTelegramReset={onTelegramReset}
+          onOpenSync={() => navigate("sync")}
+        />
+      )}
+      {panelSlot(
+        "sync",
+        <SyncPanel
+          shown={view === "sync"}
+          onViewQueue={handleEnqueued}
+          onStatusChange={handleSyncStateChange}
+          onTelegramReset={onTelegramReset}
+        />
+      )}
+      {panelSlot(
+        "links",
+        <LinksPanel
+          onEnqueued={handleEnqueued}
+          onTelegramReset={onTelegramReset}
+          onOpenSettings={() => navigate("settings")}
+        />
+      )}
+      {panelSlot(
+        "settings",
+        <SettingsPanel
+          accountName={accountName}
+          accountAvatar={accountAvatar}
+          onTelegramStatus={onTelegramStatus}
+          onOpenSync={() => navigate("sync")}
+        />
+      )}
+    </div>
   )
 
   if (isDesktop) {
@@ -317,9 +301,8 @@ export function Workspace({
                   <span className="truncate text-[11px] text-muted-foreground">MTProto 已连接</span>
                 </div>
               </div>
-              <div className="flex shrink-0 items-center gap-0.5">
+              <div className="shrink-0">
                 <ThemeToggle />
-                {lockDialog(true)}
               </div>
             </div>
           </div>
@@ -346,7 +329,6 @@ export function Workspace({
         <div className="flex items-center gap-1">
           <AccountAvatar name={accountName} src={accountAvatar} size="sm" className="mr-1" />
           <ThemeToggle />
-          {lockDialog(true)}
         </div>
       </header>
 
@@ -363,10 +345,10 @@ export function Workspace({
             <button
               key={item.key}
               type="button"
-              onClick={() => setView(item.key)}
+              onClick={() => navigate(item.key)}
               aria-current={active ? "page" : undefined}
               className={cn(
-                "relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] transition-colors",
+                "relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 active ? "bg-primary/10 font-medium text-primary" : "text-muted-foreground"
               )}
             >

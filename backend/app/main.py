@@ -190,11 +190,6 @@ def create_app(settings: Settings, telegram=None):
 
     private = APIRouter(prefix="/api", dependencies=[Depends(require_web)])
 
-    @private.post("/session/lock")
-    async def lock(response: Response):
-        response.delete_cookie(COOKIE, httponly=True, secure=settings.secure_cookie, samesite="strict")
-        return {"authorized": False}
-
     @private.get("/settings")
     async def get_settings(request: Request):
         return request.app.state.config.snapshot()
