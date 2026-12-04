@@ -18,10 +18,19 @@ export type SettingsSaveResult = RuntimeSettings & {
   telegram: TelegramStatus
 }
 
+export type MediaKind = "video" | "photo" | "file"
+
+export type SavedKind = MediaKind | "link"
+
+export const MEDIA_KINDS: MediaKind[] = ["video", "photo", "file"]
+
+export const SAVED_KINDS: SavedKind[] = [...MEDIA_KINDS, "link"]
+
 export type SavedItem = {
   id: number
   date: string
   caption: string
+  kind: MediaKind | null
   filename: string | null
   size: number | null
   links: string[]
@@ -112,21 +121,23 @@ export const api = {
   sendCode: (phone: string) => post<TelegramStatus>("/api/telegram/code", { phone }),
   signIn: (code: string) => post<TelegramStatus>("/api/telegram/sign-in", { code }),
   password: (password: string) => post<TelegramStatus>("/api/telegram/password", { password }),
-  saved: (before: number) => request<SavedPage>(`/api/saved?before=${before}`),
+  saved: (before: number, kinds: SavedKind[]) =>
+    request<SavedPage>(`/api/saved?before=${before}&kinds=${kinds.join(",")}`),
   jobs: (page: number) => request<JobPage>(`/api/jobs?page=${page}`),
-  enqueue: (saved_ids: number[], links: string[]) =>
-    post<EnqueueResult>("/api/jobs", { saved_ids, links }),
+  enqueue: (saved_ids: number[], links: string[], kinds?: MediaKind[]) =>
+    post<EnqueueResult>("/api/jobs", { saved_ids, links, kinds }),
   retry: (id: string) => post<{ status: string }>(`/api/jobs/${id}/retry`),
   fileUrl: (id: string) => `/api/jobs/${id}/file`,
 }
 
 // The backend accepts at most 20 saved ids and 20 links per request.
-export async function enqueueAll(savedIds: number[], links: string[]) {
+// `kinds` limits which attachments are taken from link targets; the backend defaults to videos.
+export async function enqueueAll(savedIds: number[], links: string[], kinds?: MediaKind[]) {
   const total: EnqueueResult = { added: 0, duplicates: 0, errors: [] }
   for (let i = 0; i < Math.max(savedIds.length, links.length); i += 20) {
     let result: EnqueueResult
     try {
-      result = await api.enqueue(savedIds.slice(i, i + 20), links.slice(i, i + 20))
+      result = await api.enqueue(savedIds.slice(i, i + 20), links.slice(i, i + 20), kinds)
     } catch (error) {
       if (total.added || total.duplicates || total.errors.length) {
         total.errors.push({ entry: null, error: (error as Error).message })

@@ -8,11 +8,14 @@ from telethon import TelegramClient, errors, utils
 from telethon.tl import types
 
 from .config import Settings
-from .media import Link, Problem, message_links, parse_link, protected, video_document, video_filename
+from .media import KINDS, Link, Problem, message_links, message_media, parse_link, protected
+
+
+KIND_NAMES = {"video": "视频", "photo": "图片", "file": "文件"}
 
 
 @dataclass(frozen=True)
-class Video:
+class Media:
     account: str
     source: str
     message_id: int
@@ -22,9 +25,13 @@ class Video:
     caption: str
 
 
-def video(account, source, message, document):
+def media_record(account, source, message, attachment):
     caption = " ".join((message.raw_text or "").split())[:160]
-    return Video(str(account), source, message.id, str(document.id), video_filename(document, message.id), document.size, caption)
+    return Media(str(account), source, message.id, attachment.media_id, attachment.filename, attachment.size, caption)
+
+
+def kinds_label(kinds) -> str:
+    return "、".join(KIND_NAMES[kind] for kind in KINDS if kind in kinds)
 
 
 def check_topic(message, chat, topic: int | None):
@@ -191,7 +198,7 @@ class Telegram:
         if self.client is not None:
             await self.client.disconnect()
 
-    async def saved(self, before: int):
+    async def saved(self, before: int, kinds: set[str] = frozenset({"video", "link"})):
         client, account = await self.require()
         items, last_id, seen = [], None, 0
         async with asyncio.timeout(45):
@@ -200,34 +207,37 @@ class Telegram:
                 seen += 1
                 if not isinstance(message, types.Message) or protected(message, allow_forwarding_blocked=self.allow_protected):
                     continue
-                document = video_document(message)
-                links = [link.url for link in message_links(message)]
-                if document or links:
+                attachment = message_media(message)
+                if attachment is not None and attachment.kind not in kinds:
+                    attachment = None
+                links = [link.url for link in message_links(message)] if "link" in kinds else []
+                if attachment or links:
                     items.append({
                         "id": message.id, "date": message.date.isoformat(),
                         "caption": " ".join((message.raw_text or "").split())[:160],
-                        "filename": video_filename(document, message.id) if document else None,
-                        "size": document.size if document else None, "links": links,
+                        "kind": attachment.kind if attachment else None,
+                        "filename": attachment.filename if attachment else None,
+                        "size": attachment.size if attachment else None, "links": links,
                     })
                     if len(items) == 20:
                         break
         return {"items": items, "next_before": last_id if seen == 100 or len(items) == 20 else None}
 
-    async def saved_video(self, client, account, message_id):
+    async def saved_media(self, client, account, message_id):
         message = await client.get_messages("me", ids=message_id)
-        return self.check_video(account, "saved", message_id, message)
+        return self.check_media(account, "saved", message_id, message)
 
-    def check_video(self, account, source, message_id, message, chat=None):
+    def check_media(self, account, source, message_id, message, chat=None, kinds=KINDS):
         if not isinstance(message, types.Message) or message.id != message_id:
             raise Problem("消息不存在，或当前账号无法读取。", 404)
         if chat is not None and message.chat_id != utils.get_peer_id(chat):
             raise Problem("返回的消息不在指定频道或群组。", 404)
         if protected(message, chat, allow_forwarding_blocked=self.allow_protected):
             raise Problem("内容受保护，不允许下载；可在设置中允许下载受保护内容。", 403)
-        document = video_document(message)
-        if document is None or document.size <= 0:
-            raise Problem("这条消息没有可下载的视频文件。", 422)
-        return video(account, source, message, document), message
+        attachment = message_media(message)
+        if attachment is None or attachment.kind not in kinds:
+            raise Problem(f"这条消息没有可下载的{kinds_label(kinds)}。", 422)
+        return media_record(account, source, message, attachment), message
 
     async def resolve_chat(self, client, link):
         if isinstance(link.peer, int):
@@ -255,7 +265,7 @@ class Telegram:
             raise Problem("当前账号未加入此私有频道或群组。", 403)
         return chat
 
-    async def link_videos(self, client, account, link: Link):
+    async def link_media(self, client, account, link: Link, kinds=KINDS):
         chat = await self.resolve_chat(client, link)
         message = await client.get_messages(chat, ids=link.message)
         if not isinstance(message, types.Message) or message.id != link.message or message.chat_id != utils.get_peer_id(chat):
@@ -270,21 +280,22 @@ class Telegram:
             ids = list(range(max(1, message.id - 9), min(message.id + 9, 2**31 - 1) + 1))
             siblings = await client.get_messages(chat, ids=ids)
             messages = [item for item in siblings if isinstance(item, types.Message) and item.grouped_id == message.grouped_id]
-        videos = []
+        found = []
         for item in messages:
-            if not video_document(item) and len(messages) > 1:
+            attachment = message_media(item)
+            if (attachment is None or attachment.kind not in kinds) and len(messages) > 1:
                 continue
             try:
                 check_topic(item, chat, link.topic)
-                record, msg = self.check_video(account, Link(chat.id, item.id, link.topic, True).url, item.id, item, chat)
+                record, msg = self.check_media(account, Link(chat.id, item.id, link.topic, True).url, item.id, item, chat, kinds)
             except Problem as exc:
                 if len(messages) > 1 and exc.status in {403, 422}:
                     continue
                 raise
-            videos.append((record, msg))
-        if not videos:
-            raise Problem("消息或相册里没有可下载的视频文件。", 422)
-        return videos
+            found.append((record, msg))
+        if not found:
+            raise Problem(f"消息或相册里没有可下载的{kinds_label(kinds)}。", 422)
+        return found
 
     async def download(self, job: dict, output: BinaryIO, on_progress):
         client, account = await self.require()
@@ -292,17 +303,19 @@ class Telegram:
             raise Problem("此任务属于另一个 Telegram 账号。", 403)
         async with asyncio.timeout(60):
             if job["source"] == "saved":
-                record, message = await self.saved_video(client, account, job["message_id"])
+                record, message = await self.saved_media(client, account, job["message_id"])
             else:
-                [(record, message)] = await self.link_videos(client, account, parse_link(job["source"]))
+                [(record, message)] = await self.link_media(client, account, parse_link(job["source"]))
         if record.document_id != job["document_id"] or record.size != job["size"]:
-            raise Problem("原消息中的视频已更换，请重新添加任务。", 409)
+            raise Problem("原消息中的文件已更换，请重新添加任务。", 409)
         # A server that stops sending chunks must not occupy a worker indefinitely.
         async with asyncio.timeout(90) as idle:
             def progress(done, total):
                 idle.reschedule(asyncio.get_running_loop().time() + 90)
                 on_progress(done, total)
 
-            result = await client.download_media(message, file=output, progress_callback=progress)
+            result = await client.download_media(
+                message, file=output, thumb=message_media(message).thumb, progress_callback=progress,
+            )
         if result is None or output.tell() != record.size:
-            raise Problem("下载未取得完整的视频文件，可重试。", 502)
+            raise Problem("下载未取得完整的文件，可重试。", 502)

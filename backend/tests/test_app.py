@@ -9,8 +9,8 @@ from app.config import Settings
 from app.main import create_app
 from app.media import Problem, parse_link
 from app.queue import Jobs
-from app.telegram import Telegram, Video
-from test_media import document
+from app.telegram import Media, Telegram
+from test_media import document, photo
 
 WEB_KEY = "test-key-for-app-not-for-production"
 POST = {"X-Telegram-Sync": "1"}
@@ -29,16 +29,20 @@ class FakeTelegram:
     async def status(self):
         return {"step": "ready"}
 
-    async def saved(self, before):
+    kinds = None
+
+    async def saved(self, before, kinds):
+        self.kinds = kinds
         return {"items": [], "next_before": None}
 
-    async def saved_video(self, _client, account, message_id):
-        return Video(str(account), "saved", message_id, "42", "片段.mp4", 4, ""), None
+    async def saved_media(self, _client, account, message_id):
+        return Media(str(account), "saved", message_id, "42", "片段.mp4", 4, ""), None
 
-    async def link_videos(self, _client, account, link):
+    async def link_media(self, _client, account, link, kinds):
+        self.kinds = kinds
         if link.message == 3:
             raise Problem("内容受保护，不允许下载。", 403)
-        return [(Video(str(account), link.url, link.message, "42", "片段.mp4", 4, ""), None)]
+        return [(Media(str(account), link.url, link.message, "42", "片段.mp4", 4, ""), None)]
 
     async def download(self, job, output, on_progress):
         output.write(b"test" if not self.fail else b"te")
@@ -112,6 +116,7 @@ def test_batch_dedup_retry_and_file(tmp_path):
         unlock(client)
         response = client.post("/api/jobs", headers=POST, json={"saved_ids": [1], "links": [GOOD, "t.me/example/3"]})
         assert response.status_code == 200
+        assert fake.kinds == ("video",)
         assert response.json() == {"added": 1, "duplicates": 1, "errors": [{"entry": "t.me/example/3", "error": "内容受保护，不允许下载。"}]}
         job = wait_for(client, "failed")
         assert job["bytes"] == 2
@@ -139,7 +144,7 @@ def test_interrupted_job_is_restarted(tmp_path):
     settings.data_dir.mkdir()
     settings.download_dir.mkdir()
     jobs = Jobs(settings.data_dir / "jobs.sqlite3", settings.download_dir, fake, 1)
-    jobs.add([Video("100", "saved", 1, "42", "clip.mp4", 4, "")])
+    jobs.add([Media("100", "saved", 1, "42", "clip.mp4", 4, "")])
     row = jobs.claim()
     jobs.path(row, partial=True).write_bytes(b"te")
     with client:
@@ -168,13 +173,15 @@ def test_channel_protection_and_album(tmp_path):
     async def run():
         client = Client()
         tg = Telegram(setup(tmp_path, FakeTelegram())[1])
-        videos = await tg.link_videos(client, 100, parse_link(GOOD))
+        videos = await tg.link_media(client, 100, parse_link(GOOD))
         assert [video.message_id for video, _ in videos] == [2, 3]
         assert all(video.source.endswith("?single") for video, _ in videos)
-        assert len(await tg.link_videos(client, 100, parse_link(GOOD + "?single"))) == 1
+        assert len(await tg.link_media(client, 100, parse_link(GOOD + "?single"))) == 1
+        with pytest.raises(Problem, match="没有可下载的图片"):
+            await tg.link_media(client, 100, parse_link(GOOD), ("photo",))
         chat.noforwards = True
         try:
-            await tg.link_videos(client, 100, parse_link(GOOD))
+            await tg.link_media(client, 100, parse_link(GOOD))
         except Problem as exc:
             assert exc.status == 403
         else:
@@ -182,18 +189,58 @@ def test_channel_protection_and_album(tmp_path):
 
         # The same protected chat downloads once protected content is allowed.
         tg.allow_protected = True
-        assert len(await tg.link_videos(client, 100, parse_link(GOOD))) == 2
+        assert len(await tg.link_media(client, 100, parse_link(GOOD))) == 2
 
         # Paid and self-destructing media stay blocked even when protected content is allowed.
         paid = types.Message(2, types.PeerChannel(101), media=types.MessageMediaPaidMedia(5, []))
         for blocked in (paid, message(2, 10)):
             blocked.ttl_period = 60
             try:
-                tg.check_video(100, "saved", 2, blocked, chat)
+                tg.check_media(100, "saved", 2, blocked, chat)
             except Problem as exc:
                 assert exc.status == 403
             else:
                 raise AssertionError("paid or self-destructing media was accepted")
+
+    asyncio.run(run())
+
+
+def test_saved_and_link_kinds(tmp_path):
+    import asyncio
+
+    fake = FakeTelegram()
+    client, _ = setup(tmp_path, fake)
+    with client:
+        unlock(client)
+        assert client.get("/api/saved").status_code == 200
+        assert fake.kinds == {"video", "link"}
+        assert client.get("/api/saved?kinds=photo,file").status_code == 200
+        assert fake.kinds == {"photo", "file"}
+        for bad in ("", "audio", "video,,link", "video,photo,file,link,video"):
+            assert client.get(f"/api/saved?kinds={bad}").status_code == 422
+        body = {"links": [GOOD], "kinds": ["file", "photo", "video"]}
+        assert client.post("/api/jobs", headers=POST, json=body).status_code == 200
+        assert fake.kinds == ("video", "photo", "file")
+        assert client.post("/api/jobs", headers=POST, json={"links": [GOOD], "kinds": []}).status_code == 422
+
+    chat = types.Channel(101, "Test", types.ChatPhotoEmpty(), datetime.now(timezone.utc), access_hash=22)
+    album = [
+        types.Message(2, types.PeerChannel(101), grouped_id=10, media=types.MessageMediaDocument(document=document())),
+        types.Message(3, types.PeerChannel(101), grouped_id=10, media=types.MessageMediaPhoto(photo=photo())),
+    ]
+
+    class Client:
+        async def get_entity(self, peer):
+            return chat
+
+        async def get_messages(self, _chat, ids):
+            return album if isinstance(ids, list) else album[0]
+
+    async def run():
+        tg = Telegram(setup(tmp_path, FakeTelegram())[1])
+        found = await tg.link_media(Client(), 100, parse_link(GOOD), ("photo",))
+        assert [(record.message_id, record.filename, record.size) for record, _ in found] == [(3, "photo-3.jpg", 900)]
+        assert len(await tg.link_media(Client(), 100, parse_link(GOOD))) == 2
 
     asyncio.run(run())
 

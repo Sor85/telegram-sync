@@ -3,8 +3,10 @@ import {
   IconBookmark,
   IconCheck,
   IconDownload,
+  IconFile,
   IconLink,
   IconMovie,
+  IconPhoto,
   IconRefresh,
   IconSearch,
   IconSquareCheck,
@@ -29,10 +31,41 @@ import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { api, enqueueAll, type EnqueueResult, type SavedItem } from "@/lib/api"
+import {
+  api,
+  enqueueAll,
+  MEDIA_KINDS,
+  SAVED_KINDS,
+  type EnqueueResult,
+  type SavedItem,
+  type SavedKind,
+} from "@/lib/api"
 import { fileExtension, formatBytes, formatDate, shortLink } from "@/lib/format"
 import { cn } from "@/lib/utils"
+
+const KINDS_STORAGE_KEY = "telegram-sync:saved-kinds"
+
+const KIND_META: Record<SavedKind, { label: string; icon: typeof IconMovie }> = {
+  video: { label: "视频", icon: IconMovie },
+  photo: { label: "图片", icon: IconPhoto },
+  file: { label: "文件", icon: IconFile },
+  link: { label: "链接", icon: IconLink },
+}
+
+function readKinds(): SavedKind[] {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(KINDS_STORAGE_KEY) ?? "null")
+    if (Array.isArray(stored)) {
+      const kinds = SAVED_KINDS.filter((kind) => stored.includes(kind))
+      if (kinds.length > 0) return kinds
+    }
+  } catch {
+    // Unreadable storage falls back to every kind.
+  }
+  return SAVED_KINDS
+}
 
 export function SavedPanel({
   onEnqueued,
@@ -41,6 +74,7 @@ export function SavedPanel({
   onEnqueued: () => void
   onTelegramReset: () => void
 }) {
+  const [kinds, setKinds] = useState<SavedKind[]>(readKinds)
   const [items, setItems] = useState<SavedItem[]>([])
   const [nextBefore, setNextBefore] = useState<number | null>(null)
   const [query, setQuery] = useState("")
@@ -53,6 +87,8 @@ export function SavedPanel({
   const [quickId, setQuickId] = useState<number | null>(null)
   const [feedback, setFeedback] = useState<EnqueueResult | null>(null)
   const mounted = useRef(true)
+  // Only the latest request may update the list, so switching kinds mid-load drops stale pages.
+  const requestId = useRef(0)
 
   const applyPage = useCallback(
     (page: { items: SavedItem[]; next_before: number | null }, append: boolean) => {
@@ -68,7 +104,8 @@ export function SavedPanel({
   )
 
   const loadPage = useCallback(
-    async (before: number, append: boolean) => {
+    async (before: number, append: boolean, pageKinds: SavedKind[]) => {
+      const id = ++requestId.current
       if (append) {
         setLoadingMore(true)
       } else {
@@ -76,11 +113,11 @@ export function SavedPanel({
       }
       setError(null)
       try {
-        const page = await api.saved(before)
-        if (!mounted.current) return
+        const page = await api.saved(before, pageKinds)
+        if (!mounted.current || id !== requestId.current) return
         applyPage(page, append)
       } catch (err) {
-        if (!mounted.current) return
+        if (!mounted.current || id !== requestId.current) return
         const apiErr = err as { status?: number; message: string }
         if (apiErr.status === 409) {
           onTelegramReset()
@@ -88,7 +125,7 @@ export function SavedPanel({
         }
         setError(apiErr.message)
       } finally {
-        if (mounted.current) {
+        if (mounted.current && id === requestId.current) {
           setLoading(false)
           setLoadingMore(false)
         }
@@ -100,14 +137,15 @@ export function SavedPanel({
   useEffect(() => {
     mounted.current = true
     let active = true
+    const id = ++requestId.current
     api
-      .saved(0)
+      .saved(0, readKinds())
       .then((page) => {
-        if (!active) return
+        if (!active || id !== requestId.current) return
         applyPage(page, false)
       })
       .catch((err) => {
-        if (!active) return
+        if (!active || id !== requestId.current) return
         const apiErr = err as { status?: number; message: string }
         if (apiErr.status === 409) {
           onTelegramReset()
@@ -116,7 +154,7 @@ export function SavedPanel({
         setError(apiErr.message)
       })
       .finally(() => {
-        if (active) setLoading(false)
+        if (active && id === requestId.current) setLoading(false)
       })
     return () => {
       active = false
@@ -153,13 +191,29 @@ export function SavedPanel({
     })
   }
 
-  function toggleItem(item: SavedItem) {
-    const hasVideo = Boolean(item.filename)
-    const videoChecked = hasVideo && selectedSaved.has(item.id)
-    const linksChecked = item.links.length > 0 && item.links.every((url) => selectedLinks.has(url))
-    const allChecked = (!hasVideo || videoChecked) && (item.links.length === 0 || linksChecked)
+  function changeKinds(value: string[]) {
+    const next = SAVED_KINDS.filter((kind) => value.includes(kind))
+    if (next.length === 0) return
+    setKinds(next)
+    try {
+      localStorage.setItem(KINDS_STORAGE_KEY, JSON.stringify(next))
+    } catch {
+      // The choice still applies to this session.
+    }
+    clearSelection()
+    setFeedback(null)
+    setItems([])
+    setNextBefore(null)
+    void loadPage(0, false, next)
+  }
 
-    if (hasVideo) {
+  function toggleItem(item: SavedItem) {
+    const hasMedia = Boolean(item.kind)
+    const mediaChecked = hasMedia && selectedSaved.has(item.id)
+    const linksChecked = item.links.length > 0 && item.links.every((url) => selectedLinks.has(url))
+    const allChecked = (!hasMedia || mediaChecked) && (item.links.length === 0 || linksChecked)
+
+    if (hasMedia) {
       setSelectedSaved((prev) => {
         const next = new Set(prev)
         if (allChecked) next.delete(item.id)
@@ -180,34 +234,38 @@ export function SavedPanel({
   }
 
   function isItemFullySelected(item: SavedItem) {
-    const hasVideo = Boolean(item.filename)
-    const videoOk = !hasVideo || selectedSaved.has(item.id)
+    const hasMedia = Boolean(item.kind)
+    const mediaOk = !hasMedia || selectedSaved.has(item.id)
     const linksOk = item.links.length === 0 || item.links.every((url) => selectedLinks.has(url))
-    return (hasVideo || item.links.length > 0) && videoOk && linksOk
+    return (hasMedia || item.links.length > 0) && mediaOk && linksOk
   }
 
   function isItemPartiallySelected(item: SavedItem) {
     if (isItemFullySelected(item)) return false
-    const videoHit = Boolean(item.filename) && selectedSaved.has(item.id)
+    const mediaHit = Boolean(item.kind) && selectedSaved.has(item.id)
     const linkHit = item.links.some((url) => selectedLinks.has(url))
-    return videoHit || linkHit
+    return mediaHit || linkHit
   }
 
-  const visibleVideoIds = filteredItems.filter((item) => item.filename).map((item) => item.id)
+  const visibleMediaIds = filteredItems.filter((item) => item.kind).map((item) => item.id)
   const visibleItemLinks = [...new Set(filteredItems.flatMap((item) => item.links))]
-  const totalSelectable = visibleVideoIds.length + visibleItemLinks.length
+  const totalSelectable = visibleMediaIds.length + visibleItemLinks.length
   const totalSelected = selectedSaved.size + selectedLinks.size
   const isAllVisibleSelected =
     totalSelectable > 0 &&
-    visibleVideoIds.every((id) => selectedSaved.has(id)) &&
+    visibleMediaIds.every((id) => selectedSaved.has(id)) &&
     visibleItemLinks.every((url) => selectedLinks.has(url))
+  // Link targets follow the chosen attachment kinds; a links-only choice takes every kind.
+  const selectedMediaKinds = MEDIA_KINDS.filter((kind) => kinds.includes(kind))
+  const linkKinds = selectedMediaKinds.length > 0 ? selectedMediaKinds : MEDIA_KINDS
+  const kindsLabel = kinds.map((kind) => KIND_META[kind].label).join("、")
 
   function toggleSelectAll() {
     if (isAllVisibleSelected) {
       setSelectedSaved(new Set())
       setSelectedLinks(new Set())
     } else {
-      setSelectedSaved(new Set(visibleVideoIds))
+      setSelectedSaved(new Set(visibleMediaIds))
       setSelectedLinks(new Set(visibleItemLinks))
     }
   }
@@ -222,13 +280,13 @@ export function SavedPanel({
     setSubmitting(true)
     setFeedback(null)
     try {
-      const result = await enqueueAll([...selectedSaved], [...selectedLinks])
+      const result = await enqueueAll([...selectedSaved], [...selectedLinks], linkKinds)
       setFeedback(result)
       if (result.added > 0) {
         toast.success(`已加入 ${result.added} 个下载任务`)
         onEnqueued()
       } else if (result.duplicates > 0 && result.errors.length === 0) {
-        toast.info(`跳过 ${result.duplicates} 个已存在的视频`)
+        toast.info(`跳过 ${result.duplicates} 个已存在的文件`)
       } else if (result.errors.length > 0) {
         toast.error("部分或全部条目未能加入队列")
       }
@@ -251,13 +309,13 @@ export function SavedPanel({
     setQuickId(item.id)
     setFeedback(null)
     try {
-      const savedIds = item.filename ? [item.id] : []
-      const result = await enqueueAll(savedIds, item.links)
+      const savedIds = item.kind ? [item.id] : []
+      const result = await enqueueAll(savedIds, item.links, linkKinds)
       if (result.added > 0) {
         toast.success(`已加入 ${result.added} 个下载任务`)
         onEnqueued()
       } else if (result.duplicates > 0 && result.errors.length === 0) {
-        toast.info("该视频已在下载队列中")
+        toast.info("该文件已在下载队列中")
       }
       if (result.errors.length > 0) {
         setFeedback(result)
@@ -281,7 +339,7 @@ export function SavedPanel({
         <div className="flex flex-col gap-0.5">
           <h2 className="text-lg font-semibold tracking-tight text-foreground">收藏夹</h2>
           <p className="text-sm text-muted-foreground">
-            浏览 Saved Messages 中的视频附件和消息链接，已加载 {items.length} 条。
+            按类型浏览 Saved Messages 中的附件和消息链接，已加载 {items.length} 条。
           </p>
         </div>
 
@@ -306,12 +364,37 @@ export function SavedPanel({
             variant="outline"
             size="sm"
             disabled={loading}
-            onClick={() => void loadPage(0, false)}
+            onClick={() => void loadPage(0, false, kinds)}
           >
             {loading ? <Spinner data-icon="inline-start" /> : <IconRefresh data-icon="inline-start" />}
             刷新
           </Button>
         </div>
+
+        <ToggleGroup
+          type="multiple"
+          variant="outline"
+          size="sm"
+          aria-label="获取的类型"
+          value={kinds}
+          onValueChange={changeKinds}
+          className="basis-full flex-wrap"
+        >
+          {SAVED_KINDS.map((kind) => {
+            const { label, icon: KindIcon } = KIND_META[kind]
+            return (
+              <ToggleGroupItem
+                key={kind}
+                value={kind}
+                aria-label={label}
+                className="rounded-full px-3 font-normal data-[state=on]:border-primary/35 data-[state=on]:bg-primary/10 data-[state=on]:text-primary"
+              >
+                <KindIcon data-icon="inline-start" />
+                {label}
+              </ToggleGroupItem>
+            )
+          })}
+        </ToggleGroup>
       </div>
 
       <ScrollArea className="min-h-0 flex-1">
@@ -349,7 +432,7 @@ export function SavedPanel({
                 <EmptyDescription>
                   {query.trim()
                     ? "清空筛选关键词可恢复完整列表。"
-                    : "将视频或 Telegram 消息链接转发到 Saved Messages 后刷新即可显示。"}
+                    : `当前类型：${kindsLabel}。对应内容转发到 Saved Messages 后，刷新即可显示。`}
                 </EmptyDescription>
               </EmptyHeader>
               <EmptyContent>
@@ -358,7 +441,7 @@ export function SavedPanel({
                     清空筛选
                   </Button>
                 ) : (
-                  <Button variant="outline" size="sm" onClick={() => void loadPage(0, false)}>
+                  <Button variant="outline" size="sm" onClick={() => void loadPage(0, false, kinds)}>
                     <IconRefresh data-icon="inline-start" />
                     重新加载
                   </Button>
@@ -372,6 +455,7 @@ export function SavedPanel({
                   const fullySelected = isItemFullySelected(item)
                   const partiallySelected = isItemPartiallySelected(item)
                   const dateLabel = formatDate(new Date(item.date))
+                  const KindIcon = KIND_META[item.kind ?? "link"].icon
 
                   return (
                     <div
@@ -399,16 +483,12 @@ export function SavedPanel({
                           <div
                             className={cn(
                               "flex size-10 shrink-0 items-center justify-center rounded-xl",
-                              item.filename
+                              item.kind
                                 ? "bg-primary/10 text-primary"
                                 : "bg-secondary text-secondary-foreground"
                             )}
                           >
-                            {item.filename ? (
-                              <IconMovie className="size-5" stroke={1.75} />
-                            ) : (
-                              <IconLink className="size-5" stroke={1.75} />
-                            )}
+                            <KindIcon className="size-5" stroke={1.75} />
                           </div>
 
                           <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -462,7 +542,7 @@ export function SavedPanel({
 
                       {item.links.length > 0 && (
                         <div className="flex flex-wrap items-center gap-1.5 pl-[66px]">
-                          {item.filename && (
+                          {item.kind && (
                             <Button
                               type="button"
                               variant={selectedSaved.has(item.id) ? "secondary" : "outline"}
@@ -477,9 +557,9 @@ export function SavedPanel({
                               {selectedSaved.has(item.id) ? (
                                 <IconCheck data-icon="inline-start" />
                               ) : (
-                                <IconMovie data-icon="inline-start" />
+                                <KindIcon data-icon="inline-start" />
                               )}
-                              视频附件
+                              {KIND_META[item.kind].label}附件
                             </Button>
                           )}
                           {item.links.map((url) => {
@@ -519,7 +599,7 @@ export function SavedPanel({
                     variant="outline"
                     size="sm"
                     disabled={loadingMore}
-                    onClick={() => void loadPage(nextBefore, true)}
+                    onClick={() => void loadPage(nextBefore, true, kinds)}
                   >
                     {loadingMore && <Spinner data-icon="inline-start" />}
                     {loadingMore ? "正在加载" : "加载更早的收藏"}
@@ -546,7 +626,7 @@ export function SavedPanel({
                   已选 {totalSelected} 项
                 </span>
                 <span className="hidden text-muted-foreground tabular-nums sm:inline">
-                  {selectedSaved.size > 0 && `${selectedSaved.size} 个视频`}
+                  {selectedSaved.size > 0 && `${selectedSaved.size} 个附件`}
                   {selectedSaved.size > 0 && selectedLinks.size > 0 && " · "}
                   {selectedLinks.size > 0 && `${selectedLinks.size} 条链接`}
                 </span>

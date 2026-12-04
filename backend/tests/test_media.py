@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import pytest
 from telethon.tl import types
 
-from app.media import Link, Problem, message_links, parse_link, protected, video_document, video_filename
+from app.media import Link, Problem, message_links, message_media, parse_link, protected, video_document, video_filename
 from app.telegram import check_topic
 
 
@@ -47,6 +47,44 @@ def test_video_detection_and_filename():
     assert video_document(msg) is None
     msg.media.document = document("a" * 200 + ".html")
     assert video_filename(msg.media.document, 1) == "a" * 150 + ".mp4"
+
+
+def photo(sizes=None):
+    return types.Photo(
+        id=77, access_hash=2, file_reference=b"", date=datetime.now(timezone.utc), dc_id=1,
+        sizes=sizes or [
+            types.PhotoStrippedSize("i", b"x"),
+            types.PhotoSize("m", 320, 240, 100),
+            types.PhotoSizeProgressive("y", 1280, 960, [300, 600, 900]),
+        ],
+        video_sizes=[types.VideoSize("u", 640, 640, 5000)],
+    )
+
+
+def test_media_kinds():
+    msg = types.Message(5, types.PeerUser(1), media=types.MessageMediaPhoto(photo=photo()))
+    attachment = message_media(msg)
+    assert (attachment.kind, attachment.media_id, attachment.filename, attachment.size, attachment.thumb) == (
+        "photo", "photo-77", "photo-5.jpg", 900, "y",
+    )
+    msg.media = types.MessageMediaPhoto(photo=photo([types.PhotoStrippedSize("i", b"x")]))
+    assert message_media(msg) is None
+
+    msg.media = types.MessageMediaDocument(document=document("scan.PNG", mime="image/png"))
+    assert (message_media(msg).kind, message_media(msg).filename, message_media(msg).thumb) == ("photo", "scan.png", None)
+    msg.media = types.MessageMediaDocument(document=document("报告.tar.gz", mime="application/gzip"))
+    assert (message_media(msg).kind, message_media(msg).filename) == ("file", "报告.tar.gz")
+    msg.media = types.MessageMediaDocument(document=document("CON", mime="application/pdf"))
+    assert message_media(msg).filename == "_CON.pdf"
+    msg.media = types.MessageMediaDocument(document=document("", mime="application/x-unknown"))
+    assert message_media(msg).filename == "file-5.bin"
+    msg.media = types.MessageMediaDocument(document=document())
+    assert (message_media(msg).kind, message_media(msg).media_id) == ("video", "90")
+
+    for attr in (types.DocumentAttributeAnimated(), types.DocumentAttributeSticker("", types.InputStickerSetEmpty()),
+                 types.DocumentAttributeAudio(3, voice=True)):
+        msg.media = types.MessageMediaDocument(document=document("a.webp", [attr], "image/webp"))
+        assert message_media(msg) is None
 
 
 def test_saved_entities_and_plain_links():

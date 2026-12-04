@@ -106,6 +106,19 @@ def protected(message, chat=None, allow_forwarding_blocked: bool = False) -> boo
     )
 
 
+KINDS = ("video", "photo", "file")
+
+
+@dataclass(frozen=True)
+class Attachment:
+    kind: str
+    media_id: str
+    filename: str
+    size: int
+    # Photo size type passed to `download_media(thumb=...)`; documents download the original file.
+    thumb: str | None = None
+
+
 def video_document(message):
     media = getattr(message, "media", None)
     if not isinstance(media, types.MessageMediaDocument) or not isinstance(media.document, types.Document):
@@ -120,22 +133,81 @@ def video_document(message):
     return None
 
 
+def largest_photo_size(photo):
+    """Largest still size of a photo; animated `VideoSize` entries and inline previews are skipped."""
+    sizes = []
+    for size in photo.sizes:
+        if isinstance(size, types.PhotoSizeProgressive) and size.sizes:
+            sizes.append((max(size.sizes), size.type))
+        elif isinstance(size, types.PhotoSize):
+            sizes.append((size.size, size.type))
+    return max(sizes, default=None)
+
+
+def message_media(message) -> Attachment | None:
+    """The downloadable attachment of a message: a video, a photo or any other file.
+    Stickers, GIF animations and voice messages are not treated as files."""
+    media = getattr(message, "media", None)
+    if isinstance(media, types.MessageMediaPhoto) and isinstance(media.photo, types.Photo):
+        largest = largest_photo_size(media.photo)
+        if largest is None or largest[0] <= 0:
+            return None
+        return Attachment("photo", f"photo-{media.photo.id}", f"photo-{message.id}.jpg", largest[0], largest[1])
+    if not isinstance(media, types.MessageMediaDocument) or not isinstance(media.document, types.Document):
+        return None
+    document = media.document
+    if document.size <= 0:
+        return None
+    if video_document(message):
+        return Attachment("video", str(document.id), video_filename(document, message.id), document.size)
+    if any(
+        isinstance(attr, (types.DocumentAttributeAnimated, types.DocumentAttributeSticker))
+        or isinstance(attr, types.DocumentAttributeAudio) and attr.voice
+        for attr in document.attributes
+    ):
+        return None
+    kind = "photo" if document.mime_type.startswith("image/") else "file"
+    return Attachment(kind, str(document.id), document_filename(document, message.id, kind), document.size)
+
+
 EXTENSIONS = {
     "video/mp4": ".mp4", "video/webm": ".webm", "video/quicktime": ".mov",
     "video/x-matroska": ".mkv", "video/x-msvideo": ".avi", "video/mpeg": ".mpeg",
     "video/3gpp": ".3gp", "video/ogg": ".ogv", "video/x-flv": ".flv",
 }
 
+FILE_EXTENSIONS = {
+    "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif",
+    "image/heic": ".heic", "image/bmp": ".bmp", "image/tiff": ".tiff", "application/pdf": ".pdf",
+    "application/zip": ".zip", "audio/mpeg": ".mp3", "audio/ogg": ".ogg", "text/plain": ".txt",
+}
 
-def video_filename(document, message_id: int) -> str:
+
+def original_name(document) -> tuple[str, str]:
     original = next((a.file_name for a in document.attributes if isinstance(a, types.DocumentAttributeFilename)), "")
     original = original.replace("\\", "/").rsplit("/", 1)[-1]
     stem, dot, suffix = original.rpartition(".")
     if not dot or not stem:
-        stem = original
-    extension = f".{suffix.lower()}" if f".{suffix.lower()}" in EXTENSIONS.values() else EXTENSIONS.get(document.mime_type, ".mp4")
+        return original, ""
+    return stem, suffix.lower()
+
+
+def safe_stem(stem: str, fallback: str) -> str:
     stem = "".join(c if c not in '<>:"/\\|?*' and not unicodedata.category(c).startswith("C") else "_" for c in stem)
-    stem = stem.encode()[:150].decode(errors="ignore").strip(" .") or f"video-{message_id}"
+    stem = stem.encode()[:150].decode(errors="ignore").strip(" .") or fallback
     if re.fullmatch(r"(?:CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])", stem.split(".")[0], re.I):
         stem = f"_{stem}"
-    return f"{stem}{extension}"
+    return stem
+
+
+def video_filename(document, message_id: int) -> str:
+    stem, suffix = original_name(document)
+    extension = f".{suffix}" if f".{suffix}" in EXTENSIONS.values() else EXTENSIONS.get(document.mime_type, ".mp4")
+    return safe_stem(stem, f"video-{message_id}") + extension
+
+
+def document_filename(document, message_id: int, kind: str) -> str:
+    stem, suffix = original_name(document)
+    # Keep the sender's extension when it is a plain short token; otherwise derive it from the MIME type.
+    extension = f".{suffix}" if re.fullmatch(r"[a-z0-9]{1,10}", suffix) else FILE_EXTENSIONS.get(document.mime_type, ".bin")
+    return safe_stem(stem, f"{kind}-{message_id}") + extension

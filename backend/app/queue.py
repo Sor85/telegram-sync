@@ -9,7 +9,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .media import Problem
-from .telegram import Video, translate
+from .telegram import Media, translate
 
 log = logging.getLogger(__name__)
 
@@ -79,15 +79,15 @@ class Jobs:
             task.cancel()
         await asyncio.gather(*self.tasks.values(), return_exceptions=True)
 
-    def add(self, videos: list[Video]):
+    def add(self, records: list[Media]):
         created = duplicates = 0
         with closing(self.connect()) as db, db:
-            for video in videos:
+            for record in records:
                 cursor = db.execute("""
                     INSERT INTO jobs (id, account, source, message_id, document_id, filename, size, caption, created)
                     VALUES (:id, :account, :source, :message_id, :document_id, :filename, :size, :caption, :created)
                     ON CONFLICT(account, document_id) DO NOTHING
-                """, dict(asdict(video), id=uuid4().hex, created=time.time()))
+                """, dict(asdict(record), id=uuid4().hex, created=time.time()))
                 if cursor.rowcount:
                     created += 1
                 else:

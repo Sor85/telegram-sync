@@ -14,7 +14,7 @@ export function EnqueueFeedback({
   const hasErrors = result.errors.length > 0
   const parts: string[] = []
   if (result.added > 0) parts.push(`已加入 ${result.added} 个下载任务`)
-  if (result.duplicates > 0) parts.push(`跳过 ${result.duplicates} 个重复视频`)
+  if (result.duplicates > 0) parts.push(`跳过 ${result.duplicates} 个重复文件`)
   if (hasErrors) parts.push(`${result.errors.length} 项未能加入`)
 
   return (

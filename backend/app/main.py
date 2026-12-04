@@ -2,7 +2,7 @@ import asyncio
 import hmac
 from collections import deque
 from contextlib import asynccontextmanager
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, Path, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -12,13 +12,15 @@ from pydantic import BaseModel, Field
 
 from .access import WebAccess
 from .config import RuntimeConfig, Settings
-from .media import Problem, parse_link
+from .media import KINDS, Problem, parse_link
 from .queue import Jobs
 from .telegram import Telegram, translate
 
 COOKIE = "telegram_sync_session"
 MAX_ID = 2**31 - 1
 JobID = Annotated[str, Path(pattern=r"^[a-f0-9]{32}$")]
+Kind = Literal["video", "photo", "file"]
+SAVED_KINDS = r"^(?:video|photo|file|link)(?:,(?:video|photo|file|link)){0,3}$"
 
 
 class Unlock(BaseModel):
@@ -45,6 +47,8 @@ class Password(BaseModel):
 class Selection(BaseModel):
     saved_ids: list[Annotated[int, Field(ge=1, le=MAX_ID)]] = Field(default_factory=list, max_length=20)
     links: list[Annotated[str, Field(min_length=1, max_length=1000)]] = Field(default_factory=list, max_length=20)
+    # Attachment kinds taken from link targets; links without a choice keep resolving to videos only.
+    kinds: list[Kind] = Field(default_factory=lambda: ["video"], min_length=1, max_length=3)
 
 
 class SettingsUpdate(BaseModel):
@@ -215,8 +219,8 @@ def create_app(settings: Settings, telegram=None):
         return await tg(telegram.sign_in("password", body.password))
 
     @private.get("/saved")
-    async def saved(before: int = Query(0, ge=0, le=MAX_ID)):
-        return await tg(telegram.saved(before))
+    async def saved(before: int = Query(0, ge=0, le=MAX_ID), kinds: str = Query("video,link", pattern=SAVED_KINDS)):
+        return await tg(telegram.saved(before, set(kinds.split(","))))
 
     @private.get("/jobs")
     async def jobs(request: Request, page: int = Query(1, ge=1, le=10000)):
@@ -225,28 +229,28 @@ def create_app(settings: Settings, telegram=None):
     @private.post("/jobs")
     async def enqueue(body: Selection, request: Request):
         if not body.saved_ids and not body.links:
-            raise Problem("没有选定视频或输入链接。")
+            raise Problem("没有选定文件或输入链接。")
         client, account = await tg(telegram.require())
         items = []
-        videos = []
+        found = []
+        kinds = tuple(kind for kind in KINDS if kind in body.kinds)
         entries = [("saved", entry) for entry in dict.fromkeys(body.saved_ids)]
         entries.extend(("link", entry.strip()) for entry in dict.fromkeys(body.links))
         for kind, entry in entries:
             try:
                 async with asyncio.timeout(25):
                     if kind == "saved":
-                        record, _ = await telegram.saved_video(client, account, entry)
-                        found = [record]
+                        record, _ = await telegram.saved_media(client, account, entry)
+                        found.append(record)
                     else:
-                        found = [record for record, _ in await telegram.link_videos(client, account, parse_link(entry))]
-                videos.extend(found)
+                        found.extend(record for record, _ in await telegram.link_media(client, account, parse_link(entry), kinds))
             except Exception as exc:
                 error = translate(exc)
                 items.append({"entry": str(entry), "error": str(error)})
                 if error.status in {429, 503}:
                     items.append({"entry": None, "error": "其余未处理的项目可稍后重试。"})
                     break
-        added, duplicates = request.app.state.jobs.add(videos)
+        added, duplicates = request.app.state.jobs.add(found)
         return {"added": added, "duplicates": duplicates, "errors": items}
 
     @private.post("/jobs/{job_id}/retry")

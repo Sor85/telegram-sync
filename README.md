@@ -1,10 +1,10 @@
 # Telegram Sync
 
-自托管的 Telegram 视频下载工具，内置 WebUI。使用自己的 Telegram 用户会话，通过 MTProto 下载，不需要挂着 Telegram Web、油猴脚本或 Bot。
+自托管的 Telegram 视频、图片和文件下载工具，内置 WebUI。使用自己的 Telegram 用户会话，通过 MTProto 下载，不需要挂着 Telegram Web、油猴脚本或 Bot。
 
-- **收藏夹（Saved Messages）**：分页列出视频附件和消息链接，支持批量提交下载。
-- **消息链接**：支持公开频道、账号已加入的私有频道或超级群、论坛话题，以及包含视频的媒体相册。带 `?single` 的链接只取指定的一条消息。
-- **下载队列**：提供下载进度，按账号和视频文件去重，失败可重试。任务和会话写入 SQLite，服务重启后未完成任务重新下载。完整文件才会出现在下载目录中，也可以通过 API 下载成品。
+- **收藏夹（Saved Messages）**：按所选类型（视频、图片、文件、消息链接）分页列出收藏，支持批量提交下载；消息链接只取所选类型的附件，只选链接时取全部类型。贴纸、GIF 动图和语音消息不计入。
+- **消息链接**：支持公开频道、账号已加入的私有频道或超级群、论坛话题，以及包含视频的媒体相册；链接解析页只下载视频。带 `?single` 的链接只取指定的一条消息。
+- **下载队列**：提供下载进度，按账号和文件去重，失败可重试。任务和会话写入 SQLite，服务重启后未完成任务重新下载。完整文件才会出现在下载目录中，也可以通过 API 下载成品。
 
 不支持外部网站链接、评论链接、故事、未加入的私有频道、付费媒体或阅后即焚媒体。开启内容保护（禁止转发与保存）的频道或群组默认不下载，可在 WebUI 设置页切换为允许，或预设环境变量 `ALLOW_PROTECTED_CONTENT=1`；该开关保存在 `DATA_DIR/settings.json`，持久化生效。只下载自己有权保存的内容。
 
@@ -74,8 +74,8 @@ npm run dev
 | `GET /api/settings`、`POST /api/settings` | 读取和保存运行时设置（`api_id`、`api_hash`、`workers`、`allow_protected`），持久化至 `DATA_DIR/settings.json` 并立即生效 |
 | `GET /api/telegram`、`POST /api/telegram/logout` | 查询登录阶段：`unconfigured`、`phone`、`code`、`password`、`ready`；退出当前 Telegram 会话 |
 | `POST /api/telegram/code`、`POST /api/telegram/sign-in`、`POST /api/telegram/password` | 依次发送 `{"phone":"+…"}`、`{"code":"…"}`、`{"password":"…"}`（仅两步验证时）；按响应的 `step` 切换页面 |
-| `GET /api/saved?before=0` | 分页读取收藏；响应 `items`、`next_before` |
-| `POST /api/jobs`、`GET /api/jobs?page=1` | 提交 `{"saved_ids":[],"links":[]}`；响应 `added`、`duplicates`、`errors`。队列查询返回 `items`、`has_more`、`counts` |
+| `GET /api/saved?before=0&kinds=video,photo,file,link` | 分页读取收藏，`kinds` 为逗号分隔的类型，缺省为 `video,link`；响应 `items`（附件带 `kind`）、`next_before` |
+| `POST /api/jobs`、`GET /api/jobs?page=1` | 提交 `{"saved_ids":[],"links":[],"kinds":["video"]}`，`kinds` 决定从链接取 `video`、`photo`、`file` 中的哪些附件，缺省只取视频；响应 `added`、`duplicates`、`errors`。队列查询返回 `items`、`has_more`、`counts` |
 | `POST /api/jobs/{job_id}/retry`、`GET /api/jobs/{job_id}/file` | 重试失败任务；下载已完成的文件 |
 
 MIT 许可证。

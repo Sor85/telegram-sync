@@ -5,9 +5,11 @@ import {
   IconCircleCheck,
   IconClock,
   IconDownload,
+  IconFile,
   IconInbox,
   IconLink,
   IconMovie,
+  IconPhoto,
   IconRefresh,
   IconRotateClockwise,
 } from "@tabler/icons-react"
@@ -30,12 +32,15 @@ import { usePageVisible } from "@/hooks/use-page-visible"
 import { api, type Job, type JobStatus } from "@/lib/api"
 import {
   fileExtension,
+  fileKind,
   formatBytes,
   formatDate,
   formatDuration,
   shortLink,
 } from "@/lib/format"
 import { cn } from "@/lib/utils"
+
+const KIND_ICONS = { video: IconMovie, photo: IconPhoto, file: IconFile }
 
 type FilterKey = "all" | JobStatus
 
@@ -398,7 +403,7 @@ export function QueuePanel({
                 </EmptyTitle>
                 <EmptyDescription>
                   {filter === "all"
-                    ? "前往左侧「收藏夹」或「链接解析」选择视频并加入队列。"
+                    ? "前往左侧「收藏夹」或「链接解析」选择文件并加入队列。"
                     : "点击上方统计卡片取消筛选，可查看全部记录。"}
                 </EmptyDescription>
               </EmptyHeader>
@@ -414,6 +419,7 @@ export function QueuePanel({
                     const percent =
                       job.size > 0 ? Math.min(100, Math.round((job.bytes / job.size) * 100)) : 0
                     const speed = speeds[job.id] ?? 0
+                    const KindIcon = KIND_ICONS[fileKind(job.filename)]
                     const eta =
                       speed > 0 && job.size > job.bytes
                         ? formatDuration((job.size - job.bytes) / speed)
@@ -427,7 +433,7 @@ export function QueuePanel({
                         <div className="flex items-start justify-between gap-4">
                           <div className="flex min-w-0 items-center gap-3">
                             <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/12 text-primary">
-                              <IconMovie className="size-5" stroke={1.75} />
+                              <KindIcon className="size-5" stroke={1.75} />
                             </div>
                             <div className="flex min-w-0 flex-col gap-0.5">
                               <span
