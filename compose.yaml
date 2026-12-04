@@ -1,0 +1,27 @@
+services:
+  telegram-sync:
+    image: ${TELEGRAM_SYNC_IMAGE:?需要配置 GitHub Actions 发布的镜像地址}
+    init: true
+    restart: unless-stopped
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    environment:
+      WEB_ACCESS_KEY: ${WEB_ACCESS_KEY:-}
+      TG_API_ID: ${TG_API_ID:-}
+      TG_API_HASH: ${TG_API_HASH:-}
+      DOWNLOAD_WORKERS: ${DOWNLOAD_WORKERS:-2}
+      SECURE_COOKIE: ${SECURE_COOKIE:-0}
+    ports:
+      - "${WEB_BIND:-0.0.0.0}:${WEB_PORT:-8787}:8787"
+    tmpfs:
+      - /tmp
+    volumes:
+      - state:/data
+      - type: bind
+        source: ./downloads
+        target: /downloads
+        bind:
+          create_host_path: false
+volumes:
+  state:

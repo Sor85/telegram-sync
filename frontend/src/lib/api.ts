@@ -1,0 +1,138 @@
+export type TelegramStep = "unconfigured" | "phone" | "code" | "password" | "ready"
+
+export type TelegramStatus = { step: TelegramStep; name?: string }
+
+export type RuntimeSettings = {
+  api_id: number | null
+  api_hash_configured: boolean
+  api_hash_preview: string
+  workers: number
+  sources: {
+    api: "webui" | "env" | "none"
+    workers: "webui" | "env"
+  }
+}
+
+export type SettingsSaveResult = RuntimeSettings & {
+  telegram: TelegramStatus
+}
+
+export type SavedItem = {
+  id: number
+  date: string
+  caption: string
+  filename: string | null
+  size: number | null
+  links: string[]
+}
+
+export type SavedPage = { items: SavedItem[]; next_before: number | null }
+
+export type JobStatus = "queued" | "downloading" | "complete" | "failed"
+
+export type Job = {
+  id: string
+  source: string
+  filename: string
+  size: number
+  caption: string
+  status: JobStatus
+  bytes: number
+  error: string | null
+  created: number
+}
+
+export type JobPage = {
+  items: Job[]
+  has_more: boolean
+  counts: Record<JobStatus, number>
+}
+
+export type EnqueueResult = {
+  added: number
+  duplicates: number
+  errors: { entry: string | null; error: string }[]
+}
+
+export class ApiError extends Error {
+  status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
+}
+
+// The app shell listens for this to return to the unlock screen.
+export const UNAUTHORIZED_EVENT = "telegram-sync:unauthorized"
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response
+  try {
+    response = await fetch(path, { credentials: "same-origin", ...init })
+  } catch {
+    throw new ApiError("无法连接服务，请检查网络或服务状态。", 0)
+  }
+  const data = await response.json().catch(() => null)
+  if (!response.ok) {
+    const message =
+      typeof data?.detail === "string" ? data.detail : `请求失败（HTTP ${response.status}）。`
+    if (response.status === 401 && path !== "/api/session/unlock") {
+      window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
+    }
+    throw new ApiError(message, response.status)
+  }
+  return data as T
+}
+
+function post<T>(path: string, body: object = {}) {
+  return request<T>(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Telegram-Sync": "1" },
+    body: JSON.stringify(body),
+  })
+}
+
+export const api = {
+  session: () => request<{ authorized: boolean; setup_required: boolean }>("/api/session"),
+  setupAccess: (key: string, confirmation: string) =>
+    post<{ authorized: boolean }>("/api/session/setup", { key, confirmation }),
+  unlock: (key: string) => post<{ authorized: boolean }>("/api/session/unlock", { key }),
+  lock: () => post<{ authorized: boolean }>("/api/session/lock"),
+  settings: () => request<RuntimeSettings>("/api/settings"),
+  saveSettings: (payload: { api_id?: string | number; api_hash?: string; workers?: number }) =>
+    post<SettingsSaveResult>("/api/settings", payload),
+  telegram: () => request<TelegramStatus>("/api/telegram"),
+  logoutTelegram: () => post<TelegramStatus>("/api/telegram/logout"),
+  sendCode: (phone: string) => post<TelegramStatus>("/api/telegram/code", { phone }),
+  signIn: (code: string) => post<TelegramStatus>("/api/telegram/sign-in", { code }),
+  password: (password: string) => post<TelegramStatus>("/api/telegram/password", { password }),
+  saved: (before: number) => request<SavedPage>(`/api/saved?before=${before}`),
+  jobs: (page: number) => request<JobPage>(`/api/jobs?page=${page}`),
+  enqueue: (saved_ids: number[], links: string[]) =>
+    post<EnqueueResult>("/api/jobs", { saved_ids, links }),
+  retry: (id: string) => post<{ status: string }>(`/api/jobs/${id}/retry`),
+  fileUrl: (id: string) => `/api/jobs/${id}/file`,
+}
+
+// The backend accepts at most 20 saved ids and 20 links per request.
+export async function enqueueAll(savedIds: number[], links: string[]) {
+  const total: EnqueueResult = { added: 0, duplicates: 0, errors: [] }
+  for (let i = 0; i < Math.max(savedIds.length, links.length); i += 20) {
+    let result: EnqueueResult
+    try {
+      result = await api.enqueue(savedIds.slice(i, i + 20), links.slice(i, i + 20))
+    } catch (error) {
+      if (total.added || total.duplicates || total.errors.length) {
+        total.errors.push({ entry: null, error: (error as Error).message })
+        return total
+      }
+      throw error
+    }
+    total.added += result.added
+    total.duplicates += result.duplicates
+    total.errors.push(...result.errors)
+    if (result.errors.some((item) => item.entry === null)) break
+  }
+  return total
+}

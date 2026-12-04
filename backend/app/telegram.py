@@ -1,0 +1,307 @@
+import asyncio
+import re
+import time
+from dataclasses import dataclass
+from typing import BinaryIO
+
+from telethon import TelegramClient, errors, utils
+from telethon.tl import types
+
+from .config import Settings
+from .media import Link, Problem, message_links, parse_link, protected, video_document, video_filename
+
+
+@dataclass(frozen=True)
+class Video:
+    account: str
+    source: str
+    message_id: int
+    document_id: str
+    filename: str
+    size: int
+    caption: str
+
+
+def video(account, source, message, document):
+    caption = " ".join((message.raw_text or "").split())[:160]
+    return Video(str(account), source, message.id, str(document.id), video_filename(document, message.id), document.size, caption)
+
+
+def check_topic(message, chat, topic: int | None):
+    if topic is None:
+        return
+    reply = message.reply_to
+    thread_id = None
+    if isinstance(reply, types.MessageReplyHeader) and reply.reply_to_peer_id is None:
+        thread_id = reply.reply_to_top_id or reply.reply_to_msg_id
+        # A normal reply in General does not identify a separate forum topic.
+        if not reply.forum_topic and getattr(chat, "forum", False):
+            thread_id = None
+    if thread_id is None and getattr(chat, "forum", False):
+        thread_id = 1
+    if thread_id != topic:
+        raise Problem("消息不属于链接里的话题。")
+
+
+def translate(exc: Exception) -> Problem:
+    if isinstance(exc, Problem):
+        return exc
+    if isinstance(exc, errors.FloodWaitError):
+        return Problem(f"Telegram 限流，请等待 {exc.seconds} 秒后再试。", 429)
+    if isinstance(exc, errors.UnauthorizedError):
+        return Problem("Telegram 登录已失效，需要重新登录。", 409)
+    if isinstance(exc, (errors.ForbiddenError, errors.ChannelPrivateError)):
+        return Problem("当前账号无法访问此频道、群组或消息。", 403)
+    if isinstance(exc, (errors.UsernameInvalidError, errors.UsernameNotOccupiedError, ValueError)):
+        return Problem("找不到对应的 Telegram 频道或群组。", 404)
+    if isinstance(exc, (TimeoutError, ConnectionError, OSError)):
+        return Problem("无法连接 Telegram，或连接已中断。", 503)
+    return Problem("Telegram 未能完成请求。", 502)
+
+
+class Telegram:
+    def __init__(self, settings: Settings):
+        self.settings = settings
+        self.api_id = settings.api_id
+        self.api_hash = settings.api_hash
+        self.client = None
+        self.lock = asyncio.Lock()
+        self.pending = None
+
+    @property
+    def configured(self):
+        return bool(self.api_id and self.api_hash)
+
+    async def reconfigure(self, api_id: int, api_hash: str):
+        async with self.lock:
+            if self.api_id == api_id and self.api_hash == api_hash:
+                return
+            if self.client is not None:
+                try:
+                    await self.client.disconnect()
+                except Exception:
+                    pass
+                self.client = None
+            self.pending = None
+            self.api_id = api_id
+            self.api_hash = api_hash
+
+    async def logout(self):
+        async with self.lock:
+            if self.client is not None:
+                try:
+                    async with asyncio.timeout(10):
+                        if not self.client.is_connected():
+                            await self.client.connect()
+                        if await self.client.get_me():
+                            await self.client.log_out()
+                except Exception:
+                    pass
+                try:
+                    await self.client.disconnect()
+                except Exception:
+                    pass
+                self.client = None
+            self.pending = None
+            for suffix in ("", "-journal", "-wal", "-shm"):
+                (self.settings.data_dir / f"telegram.session{suffix}").unlink(missing_ok=True)
+            return {"step": "phone" if self.configured else "unconfigured"}
+
+    async def _connect(self):
+        if not self.configured:
+            raise Problem("请先在设置中配置 Telegram API ID 和 API Hash。", 409)
+        if self.client is None:
+            self.client = TelegramClient(
+                str(self.settings.data_dir / "telegram"), self.api_id, self.api_hash,
+                timeout=10, connection_retries=2, request_retries=2, flood_sleep_threshold=0,
+                receive_updates=False, device_model="Telegram Sync",
+            )
+        if not self.client.is_connected():
+            await self.client.connect()
+        return self.client
+
+    async def status(self):
+        if not self.configured:
+            return {"step": "unconfigured"}
+        async with self.lock:
+            if self.client is None and not (self.settings.data_dir / "telegram.session").is_file():
+                return {"step": "phone"}
+            async with asyncio.timeout(25):
+                client = await self._connect()
+                user = await client.get_me()
+            if user:
+                self.pending = None
+                return {"step": "ready", "name": " ".join(filter(None, (user.first_name, user.last_name))) or "Telegram"}
+            if self.pending and self.pending[3] > time.monotonic():
+                return {"step": self.pending[2]}
+            self.pending = None
+            return {"step": "phone"}
+
+    async def require(self):
+        async with self.lock, asyncio.timeout(25):
+            if self.configured and self.client is None and not (self.settings.data_dir / "telegram.session").is_file():
+                raise Problem("需要先登录 Telegram。", 409)
+            client = await self._connect()
+            user = await client.get_me()
+            if not user:
+                raise Problem("需要先登录 Telegram。", 409)
+            return client, user.id
+
+    async def send_code(self, phone):
+        if not re.fullmatch(r"\+[1-9][0-9]{6,14}", phone):
+            raise Problem("手机号必须包含国际区号，例如 +8613800000000。")
+        async with self.lock, asyncio.timeout(25):
+            client = await self._connect()
+            if await client.get_me():
+                raise Problem("Telegram 已登录。", 409)
+            sent = await client.send_code_request(phone)
+            if not getattr(sent, "phone_code_hash", None):
+                raise Problem("Telegram 未返回验证码发送凭据。", 502)
+            self.pending = (phone, sent.phone_code_hash, "code", time.monotonic() + 600)
+            return {"step": "code"}
+
+    async def sign_in(self, step, value):
+        async with self.lock, asyncio.timeout(25):
+            if not self.pending or self.pending[2] != step or self.pending[3] <= time.monotonic():
+                self.pending = None
+                raise Problem("登录流程已过期，请重新发送验证码。", 409)
+            client = await self._connect()
+            phone, code_hash, _, deadline = self.pending
+            try:
+                if step == "code":
+                    await client.sign_in(phone=phone, code=value, phone_code_hash=code_hash)
+                else:
+                    await client.sign_in(password=value)
+            except errors.SessionPasswordNeededError:
+                self.pending = (phone, code_hash, "password", deadline)
+                return {"step": "password"}
+            except (errors.PhoneCodeInvalidError, errors.PhoneCodeEmptyError):
+                raise Problem("验证码不正确。") from None
+            except errors.PhoneCodeExpiredError:
+                self.pending = None
+                raise Problem("验证码已过期，请重新发送。", 409) from None
+            except errors.PasswordHashInvalidError:
+                raise Problem("两步验证密码不正确。") from None
+            self.pending = None
+            return {"step": "ready"}
+
+    async def close(self):
+        if self.client is not None:
+            await self.client.disconnect()
+
+    async def saved(self, before: int):
+        client, account = await self.require()
+        items, last_id, seen = [], None, 0
+        async with asyncio.timeout(45):
+            async for message in client.iter_messages("me", offset_id=before, limit=100):
+                last_id = message.id
+                seen += 1
+                if not isinstance(message, types.Message) or protected(message):
+                    continue
+                document = video_document(message)
+                links = [link.url for link in message_links(message)]
+                if document or links:
+                    items.append({
+                        "id": message.id, "date": message.date.isoformat(),
+                        "caption": " ".join((message.raw_text or "").split())[:160],
+                        "filename": video_filename(document, message.id) if document else None,
+                        "size": document.size if document else None, "links": links,
+                    })
+                    if len(items) == 20:
+                        break
+        return {"items": items, "next_before": last_id if seen == 100 or len(items) == 20 else None}
+
+    async def saved_video(self, client, account, message_id):
+        message = await client.get_messages("me", ids=message_id)
+        return self.check_video(account, "saved", message_id, message)
+
+    @staticmethod
+    def check_video(account, source, message_id, message, chat=None):
+        if not isinstance(message, types.Message) or message.id != message_id:
+            raise Problem("消息不存在，或当前账号无法读取。", 404)
+        if chat is not None and message.chat_id != utils.get_peer_id(chat):
+            raise Problem("返回的消息不在指定频道或群组。", 404)
+        if protected(message, chat):
+            raise Problem("内容受保护，不允许下载。", 403)
+        document = video_document(message)
+        if document is None or document.size <= 0:
+            raise Problem("这条消息没有可下载的视频文件。", 422)
+        return video(account, source, message, document), message
+
+    async def resolve_chat(self, client, link):
+        if isinstance(link.peer, int):
+            try:
+                peer = await client.get_input_entity(types.PeerChannel(link.peer))
+            except ValueError:
+                # A new session has no cached access hashes for private chats yet.
+                peer = None
+                async for dialog in client.iter_dialogs():
+                    if isinstance(dialog.entity, types.Channel) and dialog.entity.id == link.peer:
+                        peer = dialog.input_entity
+                        break
+                if peer is None:
+                    raise Problem("当前账号未加入此私有频道或群组。", 403) from None
+        else:
+            peer = link.peer
+        chat = await client.get_entity(peer)
+        if not isinstance(chat, types.Channel):
+            raise Problem("链接没有指向频道或超级群。", 422)
+        if chat.noforwards:
+            raise Problem("此频道或群组已启用内容保护，不允许下载。", 403)
+        if isinstance(link.peer, int) and chat.left and not chat.username and not any(
+            username.active for username in (chat.usernames or [])
+        ):
+            raise Problem("当前账号未加入此私有频道或群组。", 403)
+        return chat
+
+    async def link_videos(self, client, account, link: Link):
+        chat = await self.resolve_chat(client, link)
+        message = await client.get_messages(chat, ids=link.message)
+        if not isinstance(message, types.Message) or message.id != link.message or message.chat_id != utils.get_peer_id(chat):
+            raise Problem("消息不存在，或当前账号无法读取。", 404)
+        if protected(message, chat):
+            raise Problem("内容受保护，不允许下载。", 403)
+        check_topic(message, chat, link.topic)
+        if link.single or not message.grouped_id:
+            messages = [message]
+        else:
+            # Albums contain at most ten messages. Only include siblings of this album.
+            ids = list(range(max(1, message.id - 9), min(message.id + 9, 2**31 - 1) + 1))
+            siblings = await client.get_messages(chat, ids=ids)
+            messages = [item for item in siblings if isinstance(item, types.Message) and item.grouped_id == message.grouped_id]
+        videos = []
+        for item in messages:
+            if not video_document(item) and len(messages) > 1:
+                continue
+            try:
+                check_topic(item, chat, link.topic)
+                record, msg = self.check_video(account, Link(chat.id, item.id, link.topic, True).url, item.id, item, chat)
+            except Problem as exc:
+                if len(messages) > 1 and exc.status in {403, 422}:
+                    continue
+                raise
+            videos.append((record, msg))
+        if not videos:
+            raise Problem("消息或相册里没有可下载的视频文件。", 422)
+        return videos
+
+    async def download(self, job: dict, output: BinaryIO, on_progress):
+        client, account = await self.require()
+        if str(account) != job["account"]:
+            raise Problem("此任务属于另一个 Telegram 账号。", 403)
+        async with asyncio.timeout(60):
+            if job["source"] == "saved":
+                record, message = await self.saved_video(client, account, job["message_id"])
+            else:
+                [(record, message)] = await self.link_videos(client, account, parse_link(job["source"]))
+        if record.document_id != job["document_id"] or record.size != job["size"]:
+            raise Problem("原消息中的视频已更换，请重新添加任务。", 409)
+        # A server that stops sending chunks must not occupy a worker indefinitely.
+        async with asyncio.timeout(90) as idle:
+            def progress(done, total):
+                idle.reschedule(asyncio.get_running_loop().time() + 90)
+                on_progress(done, total)
+
+            result = await client.download_media(message, file=output, progress_callback=progress)
+        if result is None or output.tell() != record.size:
+            raise Problem("下载未取得完整的视频文件，可重试。", 502)

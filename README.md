@@ -1,0 +1,81 @@
+# Telegram Sync
+
+自托管的 Telegram 视频下载工具，内置 WebUI。使用自己的 Telegram 用户会话，通过 MTProto 下载，不需要挂着 Telegram Web、油猴脚本或 Bot。
+
+- **收藏夹（Saved Messages）**：分页列出视频附件和消息链接，支持批量提交下载。
+- **消息链接**：支持公开频道、账号已加入的私有频道或超级群、论坛话题，以及包含视频的媒体相册。带 `?single` 的链接只取指定的一条消息。
+- **下载队列**：提供下载进度，按账号和视频文件去重，失败可重试。任务和会话写入 SQLite，服务重启后未完成任务重新下载。完整文件才会出现在下载目录中，也可以通过 API 下载成品。
+
+不支持外部网站链接、评论链接、故事、未加入的私有频道、受保护内容、付费媒体或阅后即焚媒体。只下载自己有权保存的内容。
+
+## Docker 部署
+
+1. 在 [my.telegram.org](https://my.telegram.org) 的 **API development tools** 获取 `api_id` 和 `api_hash`。
+2. 将项目推送到自己的 GitHub 仓库。默认分支推送后，**构建并发布容器**工作流会先验证代码，再构建并试启动 `linux/amd64`、`linux/arm64` 镜像，通过后发布到 GHCR。也可以在 Actions 页手动触发。实际镜像名和标签以工作流结果为准，例如 `ghcr.io/<owner>/<repo>:latest`。
+3. 在部署机把 `compose.yaml` 和 `.env.example` 放在同一目录，复制 `.env.example` 为 `.env`。填写实际 `TELEGRAM_SYNC_IMAGE`。`WEB_ACCESS_KEY` 可留空，首次打开 WebUI 时强制设置非空密钥；也可用环境变量预设（优先于页面保存值）。不强制字符数，建议使用 `openssl rand -hex 32` 生成随机密钥。`TG_API_ID`、`TG_API_HASH` 和 `DOWNLOAD_WORKERS` 可留空，启动后直接在 WebUI 引导页或设置页配置并持久化。私有镜像需提前登录 GHCR。
+4. 创建下载目录后启动。容器以 UID/GID `10001` 运行；Linux 上需给这个用户写权限：
+
+   ```sh
+   mkdir -p downloads
+   sudo chown 10001:10001 downloads
+   docker compose pull
+   docker compose up -d
+   docker compose ps
+   ```
+
+5. 浏览器打开 `http://<部署机的局域网IP>:8787`。未配置访问密钥时，必须输入并确认密钥才能进入 Telegram 配置和登录步骤；已有密钥时先解锁。健康检查接口为 `/api/health`。
+
+`./downloads` 保存可直接访问的成品文件；Compose 的 `state` 卷保存 Telegram 会话和任务数据库。不要使用 `docker compose down -v`，除非明确要清除状态。更换 Telegram 账号建议使用单独的新部署和数据目录。每个数据卷只运行一个容器实例；下载并发由 `DOWNLOAD_WORKERS` 控制，默认 2，范围 1–4。
+
+页面设置的访问密钥以加盐 scrypt 哈希保存到 `DATA_DIR/web-access.json`（权限 `0600`），不保存明文，重启后仍然有效；该文件不通过设置接口回传。首次初始化只允许成功一次，完成前所有业务接口均禁止未认证访问。未设置密钥的实例只应在可信网络启动并立即完成初始化，避免其他访问者抢先设置。文件损坏或无法读取时拒绝启动，不会自动恢复为可初始化状态。
+
+**安全**：`telegram.session` 相当于已登录凭据；不要分享、提交或把它挂到公开目录。局域网的 HTTP 不加密，只在可信网络使用。远程访问应走 VPN 或 HTTPS 反代；HTTPS 反代场景将 `SECURE_COOKIE` 设为 `1`，并限制 WebUI 端口的直接访问（同机反代可设 `WEB_BIND=127.0.0.1`）。WebUI 的「锁定」只清除当前浏览器的访问 Cookie，不会断开 Telegram 或停止后台任务。
+
+### 更新
+
+```sh
+docker compose pull
+docker compose up -d
+```
+
+## 本地开发
+
+后端需要 uv 和 Python 3.12：
+
+```sh
+cd backend
+uv sync --locked --python 3.12
+# WEB_ACCESS_KEY 可省略，首次打开 WebUI 时设置；也可用环境变量预设：
+uv run --locked uvicorn app.main:from_env --factory --host 0.0.0.0 --port 8787 --workers 1 --no-access-log
+```
+
+本地启动时环境变量由终端传入，不自动加载 Compose 的 `.env`。后端测试：`cd backend && uv run --locked pytest -q`；后端构建：`cd backend && uv build`。测试使用模拟会话，不访问 Telegram。
+
+前端需要 Node.js 22+：
+
+```sh
+cd frontend
+npm ci
+npm run dev
+```
+
+开发服务器默认监听局域网并将 `/api` 代理至 `http://127.0.0.1:8787`。运行 `npm run build` 后，后端默认通过 `FRONTEND_DIR`（默认为 `frontend/dist`）直接提供静态页面。
+
+## 接口说明
+
+接口实现见 [`backend/app/main.py`](backend/app/main.py)。容器镜像已内置前端静态产物，由 FastAPI 同源提供页面；如需替换前端，可通过 `FRONTEND_DIR` 指定含 `index.html` 的目录。
+
+所有 `POST` 请求发送 JSON（没有参数时发送 `{}`），并附上 `X-Telegram-Sync: 1`。错误响应的 `detail` 是可展示的文本。
+
+| 接口 | 用途 |
+| --- | --- |
+| `GET /api/session`、`POST /api/session/unlock`、`POST /api/session/lock` | 查询 `authorized` / `setup_required`、用 `{"key":"…"}` 解锁并设置 Cookie、清除 Cookie |
+| `POST /api/session/setup` | 仅未设置密钥时可用，提交 `{"key":"…","confirmation":"…"}` 持久化密钥并自动解锁；已初始化或已预设环境密钥时返回 409 |
+| `GET /api/settings`、`POST /api/settings` | 读取和保存运行时设置（`api_id`、`api_hash`、`workers`），持久化至 `DATA_DIR/settings.json` 并立即生效 |
+| `GET /api/telegram`、`POST /api/telegram/logout` | 查询登录阶段：`unconfigured`、`phone`、`code`、`password`、`ready`；退出当前 Telegram 会话 |
+| `POST /api/telegram/code`、`POST /api/telegram/sign-in`、`POST /api/telegram/password` | 依次发送 `{"phone":"+…"}`、`{"code":"…"}`、`{"password":"…"}`（仅两步验证时）；按响应的 `step` 切换页面 |
+| `GET /api/saved?before=0` | 分页读取收藏；响应 `items`、`next_before` |
+| `POST /api/jobs`、`GET /api/jobs?page=1` | 提交 `{"saved_ids":[],"links":[]}`；响应 `added`、`duplicates`、`errors`。队列查询返回 `items`、`has_more`、`counts` |
+| `POST /api/jobs/{job_id}/retry`、`GET /api/jobs/{job_id}/file` | 重试失败任务；下载已完成的文件 |
+
+MIT 许可证。
