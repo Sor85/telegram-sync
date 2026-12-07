@@ -2,12 +2,15 @@ export type TelegramStep = "unconfigured" | "phone" | "code" | "password" | "rea
 
 export type TelegramStatus = { step: TelegramStep; name?: string; avatar_version?: string }
 
+export type VideoQuality = "original" | "highest" | "1080p" | "720p" | "480p"
+
 export type RuntimeSettings = {
   api_id: number | null
   api_hash_configured: boolean
   api_hash_preview: string
   workers: number
   allow_protected: boolean
+  video_quality: VideoQuality
   sources: {
     api: "webui" | "env" | "none"
     workers: "webui" | "env"
@@ -153,6 +156,7 @@ export const api = {
     api_hash?: string
     workers?: number
     allow_protected?: boolean
+    video_quality?: VideoQuality
   }) => post<SettingsSaveResult>("/api/settings", payload),
   telegram: () => request<TelegramStatus>("/api/telegram"),
   telegramAvatarUrl: (version: string) => `/api/telegram/avatar?v=${encodeURIComponent(version)}`,

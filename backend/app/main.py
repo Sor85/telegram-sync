@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from .access import WebAccess
 from .config import RuntimeConfig, Settings, parse_sync, sync_directory
-from .media import KINDS, Problem, parse_link
+from .media import KINDS, Problem, VideoQuality, parse_link
 from .queue import Jobs
 from .sync import SavedSync
 from .telegram import Telegram, translate
@@ -57,6 +57,7 @@ class SettingsUpdate(BaseModel):
     api_hash: str | None = Field(default=None, max_length=64)
     workers: int | None = Field(default=None, ge=1, le=4)
     allow_protected: bool | None = None
+    video_quality: VideoQuality | None = None
 
 
 class SyncUpdate(BaseModel):
@@ -87,6 +88,7 @@ def create_app(settings: Settings, telegram=None):
         if hasattr(telegram, "reconfigure"):
             await telegram.reconfigure(config.api_id, config.api_hash)
         telegram.allow_protected = config.allow_protected
+        telegram.video_quality = config.video_quality
         app.state.jobs = Jobs(
             settings.data_dir / "jobs.sqlite3", settings.download_dir, telegram, config.workers,
             resolve_sync=lambda path: sync_directory(settings, path),
@@ -200,14 +202,20 @@ def create_app(settings: Settings, telegram=None):
     @private.post("/settings")
     async def update_settings(body: SettingsUpdate, request: Request):
         config = request.app.state.config
+        previous_quality = config.video_quality
         api_changed, workers_changed, protected_changed = config.update(
             api_id=body.api_id,
             api_hash=body.api_hash,
             workers=body.workers,
             allow_protected=body.allow_protected,
+            video_quality=body.video_quality,
         )
-        if api_changed or protected_changed:
+        quality_changed = config.video_quality != previous_quality
+        if api_changed or protected_changed or quality_changed:
             request.app.state.sync.invalidate()
+        if quality_changed:
+            telegram.video_quality = config.video_quality
+            request.app.state.sync.reschedule()
         if api_changed and hasattr(telegram, "reconfigure"):
             await telegram.reconfigure(config.api_id, config.api_hash)
         if workers_changed:

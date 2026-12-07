@@ -3,8 +3,9 @@ import os
 import re
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
+from typing import get_args
 
-from .media import KINDS, Problem
+from .media import KINDS, Problem, VideoQuality
 
 API_HASH_RE = re.compile(r"[a-fA-F0-9]{32}")
 API_ID_RE = re.compile(r"[1-9][0-9]{0,9}")
@@ -165,6 +166,8 @@ class RuntimeConfig:
             cleaned["workers"] = raw["workers"]
         if isinstance(raw.get("allow_protected"), bool):
             cleaned["allow_protected"] = raw["allow_protected"]
+        if raw.get("video_quality") in get_args(VideoQuality):
+            cleaned["video_quality"] = raw["video_quality"]
         if isinstance(raw.get("sync"), dict):
             try:
                 cleaned["sync"] = asdict(parse_sync(raw["sync"]))
@@ -199,6 +202,10 @@ class RuntimeConfig:
     def allow_protected(self) -> bool:
         return bool(self.overrides.get("allow_protected", self.base.allow_protected))
 
+    @property
+    def video_quality(self) -> VideoQuality:
+        return self.overrides.get("video_quality", "original")
+
     def snapshot(self) -> dict:
         api_source = "webui" if "api_id" in self.overrides else ("env" if self.base.api_id and self.base.api_hash else "none")
         workers_source = "webui" if "workers" in self.overrides else "env"
@@ -208,6 +215,7 @@ class RuntimeConfig:
             "api_hash_preview": mask_api_hash(self.api_hash),
             "workers": self.workers,
             "allow_protected": self.allow_protected,
+            "video_quality": self.video_quality,
             "sources": {"api": api_source, "workers": workers_source},
         }
 
@@ -218,6 +226,7 @@ class RuntimeConfig:
         api_hash: str | None = None,
         workers: int | None = None,
         allow_protected: bool | None = None,
+        video_quality: VideoQuality | None = None,
     ) -> tuple[bool, bool, bool]:
         old_api = (self.api_id, self.api_hash)
         old_workers = self.workers
@@ -241,6 +250,8 @@ class RuntimeConfig:
 
         if allow_protected is not None:
             next_overrides["allow_protected"] = allow_protected
+        if video_quality is not None:
+            next_overrides["video_quality"] = video_quality
 
         self._save(next_overrides)
         self.overrides = next_overrides

@@ -1,6 +1,7 @@
 import re
 import unicodedata
 from dataclasses import dataclass
+from typing import Literal
 from urllib.parse import parse_qs, urlsplit
 
 from telethon.tl import types
@@ -108,6 +109,7 @@ def protected(message, chat=None, allow_forwarding_blocked: bool = False) -> boo
 
 
 KINDS = ("video", "photo", "file")
+VideoQuality = Literal["original", "highest", "1080p", "720p", "480p"]
 
 
 @dataclass(frozen=True)
@@ -116,22 +118,62 @@ class Attachment:
     media_id: str
     filename: str
     size: int
-    # Photo size type passed to `download_media(thumb=...)`; documents download the original file.
+    # Photo size type passed to `download_media(thumb=...)`.
     thumb: str | None = None
+    # Telethon downloads a message's primary file unless given the alternate document explicitly.
+    alternate: types.Document | None = None
+
+
+def is_video(document):
+    return (
+        isinstance(document, types.Document)
+        and not any(isinstance(attr, types.DocumentAttributeAnimated) for attr in document.attributes)
+        and (document.mime_type.startswith("video/") or any(
+            isinstance(attr, types.DocumentAttributeVideo) for attr in document.attributes
+        ))
+    )
 
 
 def video_document(message):
     media = getattr(message, "media", None)
-    if not isinstance(media, types.MessageMediaDocument) or not isinstance(media.document, types.Document):
-        return None
-    document = media.document
-    if any(isinstance(attr, types.DocumentAttributeAnimated) for attr in document.attributes):
-        return None
-    if document.mime_type.startswith("video/") or any(
-        isinstance(attr, types.DocumentAttributeVideo) for attr in document.attributes
-    ):
-        return document
+    if isinstance(media, types.MessageMediaDocument) and is_video(media.document):
+        return media.document
     return None
+
+
+def video_resolution(document):
+    for attr in document.attributes:
+        if isinstance(attr, types.DocumentAttributeVideo) and attr.w > 0 and attr.h > 0:
+            return min(attr.w, attr.h), attr.w * attr.h
+    return 0, 0
+
+
+def select_video(media, quality: VideoQuality, media_id: str | None):
+    primary = media.document
+    if media_id == str(primary.id) or (media_id is None and quality == "original"):
+        return primary
+    candidates = [primary] + [
+        doc for doc in media.alt_documents or [] if is_video(doc) and doc.size > 0 and doc.id != primary.id
+    ]
+    if media_id is not None:
+        return next((doc for doc in candidates if str(doc.id) == media_id), None)
+    ranked = [(video_resolution(doc), doc) for doc in candidates]
+    ranked = [(resolution, doc) for resolution, doc in ranked if resolution[0] > 0]
+    if not ranked:
+        return primary
+
+    def rank(candidate):
+        resolution, doc = candidate
+        return resolution, doc is primary, doc.size, doc.id
+
+    if quality == "highest":
+        return max(ranked, key=rank)[1]
+    cap = int(quality.removesuffix("p"))
+    eligible = [candidate for candidate in ranked if candidate[0][0] <= cap]
+    if not eligible:
+        smallest = min(resolution[0] for resolution, _ in ranked)
+        eligible = [candidate for candidate in ranked if candidate[0][0] == smallest]
+    return max(eligible, key=rank)[1]
 
 
 def largest_photo_size(photo):
@@ -145,22 +187,35 @@ def largest_photo_size(photo):
     return max(sizes, default=None)
 
 
-def message_media(message) -> Attachment | None:
+def message_media(message, quality: VideoQuality = "original", *, media_id: str | None = None) -> Attachment | None:
     """The downloadable attachment of a message: a video, a photo or any other file.
     Stickers, GIF animations and voice messages are not treated as files."""
     media = getattr(message, "media", None)
     if isinstance(media, types.MessageMediaPhoto) and isinstance(media.photo, types.Photo):
         largest = largest_photo_size(media.photo)
-        if largest is None or largest[0] <= 0:
+        photo_id = f"photo-{media.photo.id}"
+        if (media_id is not None and media_id != photo_id) or largest is None or largest[0] <= 0:
             return None
-        return Attachment("photo", f"photo-{media.photo.id}", f"photo-{message.id}.jpg", largest[0], largest[1])
+        return Attachment("photo", photo_id, f"photo-{message.id}.jpg", largest[0], largest[1])
     if not isinstance(media, types.MessageMediaDocument) or not isinstance(media.document, types.Document):
         return None
     document = media.document
     if document.size <= 0:
         return None
     if video_document(message):
-        return Attachment("video", str(document.id), video_filename(document, message.id), document.size)
+        selected = select_video(media, quality, media_id)
+        if selected is None:
+            return None
+        name = video_filename(document, message.id)
+        if selected is document:
+            return Attachment("video", str(document.id), name, document.size)
+        stem = name.rsplit(".", 1)[0]
+        resolution = video_resolution(selected)[0]
+        suffix = f"{resolution}p" if resolution else "alternate"
+        extension = video_filename(selected, message.id).rsplit(".", 1)[1]
+        return Attachment("video", str(selected.id), f"{stem}-{suffix}.{extension}", selected.size, alternate=selected)
+    if media_id is not None and media_id != str(document.id):
+        return None
     if any(
         isinstance(attr, (types.DocumentAttributeAnimated, types.DocumentAttributeSticker))
         or isinstance(attr, types.DocumentAttributeAudio) and attr.voice

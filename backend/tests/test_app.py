@@ -212,7 +212,7 @@ def test_channel_protection_and_album(tmp_path):
         for blocked in (paid, message(2, 10)):
             blocked.ttl_period = 60
             try:
-                tg.check_media(100, "saved", 2, blocked, chat)
+                await tg.check_media(client, 100, "saved", 2, blocked, chat, quality="highest")
             except Problem as exc:
                 assert exc.status == 403
             else:
@@ -274,6 +274,7 @@ def test_runtime_settings_persist_and_reconfigure(tmp_path):
         assert initial["api_hash_configured"] is False
         assert initial["workers"] == 2
         assert initial["allow_protected"] is False
+        assert initial["video_quality"] == "original"
         assert initial["sources"] == {"api": "none", "workers": "env"}
 
         # Missing api_hash on first setup is rejected.
@@ -308,6 +309,13 @@ def test_runtime_settings_persist_and_reconfigure(tmp_path):
         assert allowed.json()["allow_protected"] is True
         assert tg.allow_protected is True
 
+        for quality in ("4k", 720, ""):
+            invalid = client.post("/api/settings", headers=POST, json={"video_quality": quality})
+            assert invalid.status_code == 422
+        preferred = client.post("/api/settings", headers=POST, json={"video_quality": "720p"})
+        assert preferred.status_code == 200
+        assert preferred.json()["video_quality"] == tg.video_quality == "720p"
+
     # Persisted settings survive restart.
     tg2 = Telegram(settings)
     client2 = TestClient(create_app(settings, tg2))
@@ -319,4 +327,5 @@ def test_runtime_settings_persist_and_reconfigure(tmp_path):
         assert reloaded["allow_protected"] is True
         assert tg2.api_id == 123456
         assert tg2.allow_protected is True
+        assert reloaded["video_quality"] == tg2.video_quality == "720p"
         assert client2.get("/api/telegram").json() == {"step": "phone"}

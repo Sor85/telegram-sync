@@ -6,10 +6,10 @@ from dataclasses import dataclass
 from typing import BinaryIO
 
 from telethon import TelegramClient, errors, utils
-from telethon.tl import types
+from telethon.tl import functions, types
 
 from .config import Settings
-from .media import KINDS, Link, Problem, message_links, message_media, parse_link, protected
+from .media import KINDS, Link, Problem, VideoQuality, message_links, message_media, parse_link, protected
 
 
 log = logging.getLogger(__name__)
@@ -100,6 +100,9 @@ class Telegram:
         self.avatar_cache: tuple[tuple[int, int], bytes] | None = None
         # Mirrors the runtime setting: download from chats that enable content protection.
         self.allow_protected = False
+        self.video_quality: VideoQuality = "original"
+        self.video_config_lock = asyncio.Lock()
+        self.video_config = None
 
     @property
     def configured(self):
@@ -117,6 +120,7 @@ class Telegram:
                 self.client = None
             self.pending = None
             self.avatar_cache = None
+            self.video_config = None
             self.api_id = api_id
             self.api_hash = api_hash
 
@@ -138,6 +142,7 @@ class Telegram:
                 self.client = None
             self.pending = None
             self.avatar_cache = None
+            self.video_config = None
             for suffix in ("", "-journal", "-wal", "-shm"):
                 (self.settings.data_dir / f"telegram.session{suffix}").unlink(missing_ok=True)
             return {"step": "phone" if self.configured else "unconfigured"}
@@ -270,7 +275,33 @@ class Telegram:
         async with asyncio.timeout(45):
             return [message async for message in client.iter_messages("me", min_id=after, reverse=True, limit=100)]
 
-    def sync_entries(self, account, message, kinds):
+    async def allows_video_alternates(self, client, account):
+        async with self.video_config_lock:
+            cached = self.video_config
+            if cached and cached[0] is client and cached[1] == account and time.monotonic() < cached[2]:
+                return cached[3]
+            async with asyncio.timeout(10):
+                response = await client(functions.help.GetAppConfigRequest(hash=0))
+            config = getattr(response, "config", None)
+            if not isinstance(config, types.JsonObject):
+                raise Problem("Telegram 未返回有效的视频画质配置。", 502)
+            allowed = not any(
+                item.key == "video_ignore_alt_documents" and isinstance(item.value, types.JsonBool) and item.value.value
+                for item in config.value
+            )
+            self.video_config = client, account, time.monotonic() + 300, allowed
+            return allowed
+
+    async def resolve_attachment(self, client, account, message, quality, *, media_id=None):
+        attachment = message_media(message, quality, media_id=media_id)
+        if attachment is not None and attachment.alternate is not None:
+            if not await self.allows_video_alternates(client, account):
+                if media_id is not None:
+                    raise Problem("Telegram 当前不提供备用画质，或该画质已不可用。", 409)
+                return message_media(message)
+        return attachment
+
+    async def sync_entries(self, client, account, message, kinds):
         if not isinstance(message, types.Message):
             return [], [], []
         attachment = message_media(message)
@@ -280,12 +311,15 @@ class Telegram:
             return [], [], []
         if protected(message, allow_forwarding_blocked=self.allow_protected):
             return [], [], [{"entry": f"#{message.id}", "error": "收藏消息受保护，无法同步。"}]
-        records = [media_record(account, "saved", message, attachment)] if include_attachment else []
-        return records, links, []
+        if not include_attachment:
+            return [], links, []
+        attachment = await self.resolve_attachment(client, account, message, self.video_quality)
+        return [media_record(account, "saved", message, attachment)], links, []
 
     async def saved(self, before: int, kinds: set[str] = frozenset({"video", "link"})):
         client, account = await self.require()
         items, last_id, seen = [], None, 0
+        quality = self.video_quality
         async with asyncio.timeout(45):
             async for message in client.iter_messages("me", offset_id=before, limit=100):
                 last_id = message.id
@@ -293,8 +327,9 @@ class Telegram:
                 if not isinstance(message, types.Message) or protected(message, allow_forwarding_blocked=self.allow_protected):
                     continue
                 attachment = message_media(message)
-                if attachment is not None and attachment.kind not in kinds:
-                    attachment = None
+                if attachment is not None:
+                    attachment = (await self.resolve_attachment(client, account, message, quality)
+                                  if attachment.kind in kinds else None)
                 links = [link.url for link in message_links(message)] if "link" in kinds else []
                 if attachment or links:
                     items.append({
@@ -308,18 +343,22 @@ class Telegram:
                         break
         return {"items": items, "next_before": last_id if seen == 100 or len(items) == 20 else None}
 
-    async def saved_media(self, client, account, message_id):
+    async def saved_media(self, client, account, message_id, *, media_id=None):
+        quality = self.video_quality
         message = await client.get_messages("me", ids=message_id)
-        return self.check_media(account, "saved", message_id, message)
+        return await self.check_media(client, account, "saved", message_id, message, quality=quality, media_id=media_id)
 
-    def check_media(self, account, source, message_id, message, chat=None, kinds=KINDS):
+    async def check_media(self, client, account, source, message_id, message, chat=None, kinds=KINDS, *,
+                          quality: VideoQuality, media_id=None):
         if not isinstance(message, types.Message) or message.id != message_id:
             raise Problem("消息不存在，或当前账号无法读取。", 404)
         if chat is not None and message.chat_id != utils.get_peer_id(chat):
             raise Problem("返回的消息不在指定频道或群组。", 404)
         if protected(message, chat, allow_forwarding_blocked=self.allow_protected):
             raise Problem("内容受保护，不允许下载；可在设置中允许下载受保护内容。", 403)
-        attachment = message_media(message)
+        attachment = await self.resolve_attachment(client, account, message, quality, media_id=media_id)
+        if media_id is not None and attachment is None:
+            raise Problem("原消息中选定的文件已不可用，请重新添加任务。", 409)
         if attachment is None or attachment.kind not in kinds:
             raise Problem(f"这条消息没有可下载的{kinds_label(kinds)}。", 422)
         return media_record(account, source, message, attachment), message
@@ -350,7 +389,8 @@ class Telegram:
             raise Problem("当前账号未加入此私有频道或群组。", 403)
         return chat
 
-    async def link_media(self, client, account, link: Link, kinds=KINDS):
+    async def link_media(self, client, account, link: Link, kinds=KINDS, *, media_id=None):
+        quality = self.video_quality
         chat = await self.resolve_chat(client, link)
         message = await client.get_messages(chat, ids=link.message)
         if not isinstance(message, types.Message) or message.id != link.message or message.chat_id != utils.get_peer_id(chat):
@@ -372,7 +412,10 @@ class Telegram:
                 continue
             try:
                 check_topic(item, chat, link.topic)
-                record, msg = self.check_media(account, Link(chat.id, item.id, link.topic, True).url, item.id, item, chat, kinds)
+                record, msg = await self.check_media(
+                    client, account, Link(chat.id, item.id, link.topic, True).url, item.id, item, chat, kinds,
+                    quality=quality, media_id=media_id,
+                )
             except Problem as exc:
                 if len(messages) > 1 and exc.status in {403, 422}:
                     continue
@@ -386,21 +429,39 @@ class Telegram:
         client, account = await self.require()
         if str(account) != job["account"]:
             raise Problem("此任务属于另一个 Telegram 账号。", 403)
-        async with asyncio.timeout(60):
-            if job["source"] == "saved":
-                record, message = await self.saved_media(client, account, job["message_id"])
-            else:
-                [(record, message)] = await self.link_media(client, account, parse_link(job["source"]))
-        if record.document_id != job["document_id"] or record.size != job["size"]:
-            raise Problem("原消息中的文件已更换，请重新添加任务。", 409)
-        # A server that stops sending chunks must not occupy a worker indefinitely.
-        async with asyncio.timeout(90) as idle:
-            def progress(done, total):
-                idle.reschedule(asyncio.get_running_loop().time() + 90)
-                on_progress(done, total)
+        media_id = job["document_id"]
 
-            result = await client.download_media(
-                message, file=output, thumb=message_media(message).thumb, progress_callback=progress,
-            )
-        if result is None or output.tell() != record.size:
+        async def resolve():
+            async with asyncio.timeout(60):
+                if job["source"] == "saved":
+                    record, message = await self.saved_media(client, account, job["message_id"], media_id=media_id)
+                else:
+                    [(record, message)] = await self.link_media(client, account, parse_link(job["source"]), media_id=media_id)
+            attachment = message_media(message, media_id=media_id)
+            if attachment is None or attachment.size != job["size"] or record.document_id != media_id:
+                raise Problem("原消息中的文件已更换，请重新添加任务。", 409)
+            return attachment.alternate or message, attachment
+
+        async def transfer(media, thumb):
+            # A server that stops sending chunks must not occupy a worker indefinitely.
+            async with asyncio.timeout(90) as idle:
+                def progress(done, total):
+                    idle.reschedule(asyncio.get_running_loop().time() + 90)
+                    on_progress(done, total)
+
+                return await client.download_media(media, file=output, thumb=thumb, progress_callback=progress)
+
+        media, attachment = await resolve()
+        try:
+            result = await transfer(media, attachment.thumb)
+        except (errors.FileReferenceExpiredError, errors.FilerefUpgradeNeededError):
+            if attachment.alternate is None:
+                raise
+            # Telethon refreshes the primary document only. Re-read the exact alternate and retry once.
+            media, attachment = await resolve()
+            output.seek(0)
+            output.truncate()
+            on_progress(0, job["size"])
+            result = await transfer(media, attachment.thumb)
+        if result is None or output.tell() != job["size"]:
             raise Problem("下载未取得完整的文件，可重试。", 502)

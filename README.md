@@ -6,6 +6,7 @@
 - **消息链接**：支持公开频道、账号已加入的私有频道或超级群、论坛话题，以及包含视频的媒体相册；链接解析页只下载视频。带 `?single` 的链接只取指定的一条消息。
 - **下载队列**：提供下载进度，按账号、Telegram 文件 ID 和目标目录去重，失败可重试。任务和会话写入 SQLite，服务重启后未完成任务重新下载。完整文件才会出现在下载目录中，也可以通过 API 下载成品。
 - **收藏夹同步**：按类型和时间间隔同步到本地，首次全量、之后增量，支持先预览再确认，以及识别本地已有文件。
+- **视频下载画质**：「设置 → 下载引擎与内容策略」默认下载 Telegram 消息的主文件，不代表最高画质。可选最高可用分辨率或偏好 1080p、720p、480p（按画面短边匹配）。优先选不超过指定档位的最高版本，全部超过时选最接近的版本；只有一个版本时仍下载该版本。不做本地转码。设置适用于新入队和后续同步的任务，不回溯同步历史，也不改动已入队任务。
 
 不支持外部网站链接、评论链接、故事、未加入的私有频道、付费媒体或阅后即焚媒体。开启内容保护（禁止转发与保存）的频道或群组默认不下载，可在 WebUI 设置页切换为允许，或预设环境变量 `ALLOW_PROTECTED_CONTENT=1`；该开关保存在 `DATA_DIR/settings.json`，持久化生效。只下载自己有权保存的内容。
 
@@ -80,7 +81,7 @@ npm run dev
 | --- | --- |
 | `GET /api/session`、`POST /api/session/unlock` | 查询 `authorized` / `setup_required`、用 `{"key":"…"}` 解锁并设置 Cookie |
 | `POST /api/session/setup` | 仅未设置密钥时可用，提交 `{"key":"…","confirmation":"…"}` 持久化密钥并自动解锁；已初始化或已预设环境密钥时返回 409 |
-| `GET /api/settings`、`POST /api/settings` | 读取和保存运行时设置（`api_id`、`api_hash`、`workers`、`allow_protected`），持久化至 `DATA_DIR/settings.json` 并立即生效 |
+| `GET /api/settings`、`POST /api/settings` | 读取和保存运行时设置（`api_id`、`api_hash`、`workers`、`allow_protected`、`video_quality`），`video_quality` 支持 `original`、`highest`、`1080p`、`720p`、`480p`，持久化至 `DATA_DIR/settings.json` 并立即生效 |
 | `GET /api/telegram`、`POST /api/telegram/logout` | 查询登录阶段：`unconfigured`、`phone`、`code`、`password`、`ready`；已登录且有头像时含 `avatar_version`；退出当前 Telegram 会话 |
 | `GET /api/telegram/avatar` | 获取当前登录账号的小尺寸 JPEG 头像；未设置头像时返回 404，页面显示名字缩写 |
 | `POST /api/telegram/code`、`POST /api/telegram/sign-in`、`POST /api/telegram/password` | 依次发送 `{"phone":"+…"}`、`{"code":"…"}`、`{"password":"…"}`（仅两步验证时）；按响应的 `step` 切换页面 |

@@ -43,14 +43,15 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
-import { api, type RuntimeSettings, type TelegramStatus } from "@/lib/api"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { api, type RuntimeSettings, type TelegramStatus, type VideoQuality } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
 const WORKER_OPTIONS = [
@@ -58,6 +59,14 @@ const WORKER_OPTIONS = [
   { value: 2, label: "2 路", tag: "推荐", hint: "默认均衡档位，兼顾速度与限流" },
   { value: 3, label: "3 路", tag: "高速", hint: "较高吞吐，适合稳定网络" },
   { value: 4, label: "4 路", tag: "极限", hint: "最高并发，密集下载可能触发限流" },
+]
+
+const VIDEO_QUALITY_OPTIONS: { value: VideoQuality; label: string }[] = [
+  { value: "original", label: "原始文件" },
+  { value: "highest", label: "最高可用" },
+  { value: "1080p", label: "1080p" },
+  { value: "720p", label: "720p" },
+  { value: "480p", label: "480p" },
 ]
 
 const THEME_OPTIONS = [
@@ -114,7 +123,9 @@ export function SettingsPanel({
 
   const [savingWorkers, setSavingWorkers] = useState(false)
   const [savingProtected, setSavingProtected] = useState(false)
+  const [savingQuality, setSavingQuality] = useState(false)
   const [loggingOut, setLoggingOut] = useState(false)
+  const savingSettings = savingApi || savingWorkers || savingProtected || savingQuality
 
   useEffect(() => {
     let active = true
@@ -140,6 +151,7 @@ export function SettingsPanel({
 
   async function handleSaveApi(event: FormEvent) {
     event.preventDefault()
+    if (savingSettings) return
     const trimmedId = apiId.trim()
     const trimmedHash = apiHash.trim()
     if (!trimmedId) {
@@ -172,7 +184,7 @@ export function SettingsPanel({
   }
 
   async function handleWorkersChange(nextWorkers: number) {
-    if (!settings || nextWorkers === settings.workers) return
+    if (!settings || savingSettings || nextWorkers === settings.workers) return
     setSavingWorkers(true)
     try {
       const saved = await api.saveSettings({ workers: nextWorkers })
@@ -186,7 +198,7 @@ export function SettingsPanel({
   }
 
   async function handleProtectedChange(nextProtected: boolean) {
-    if (!settings || nextProtected === settings.allow_protected) return
+    if (!settings || savingSettings || nextProtected === settings.allow_protected) return
     setSavingProtected(true)
     try {
       const saved = await api.saveSettings({ allow_protected: nextProtected })
@@ -196,6 +208,21 @@ export function SettingsPanel({
       toast.error((err as Error).message)
     } finally {
       setSavingProtected(false)
+    }
+  }
+
+  async function handleQualityChange(value: string) {
+    const option = VIDEO_QUALITY_OPTIONS.find((item) => item.value === value)
+    if (!settings || savingSettings || !option || option.value === settings.video_quality) return
+    setSavingQuality(true)
+    try {
+      const saved = await api.saveSettings({ video_quality: option.value })
+      setSettings(saved)
+      toast.success(`视频下载画质已设为「${option.label}」`)
+    } catch (err) {
+      toast.error((err as Error).message)
+    } finally {
+      setSavingQuality(false)
     }
   }
 
@@ -216,7 +243,7 @@ export function SettingsPanel({
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <PanelHeader
         title="设置"
-        description="管理 Telegram 账号与 API 凭据、下载引擎并发、受保护内容及界面外观，修改后实时生效。"
+        description="管理 Telegram 账号与 API 凭据、下载并发与画质、受保护内容及界面外观，修改后实时生效。"
         actions={
           onOpenSync && (
             <Button type="button" variant="outline" size="sm" onClick={onOpenSync}>
@@ -396,7 +423,7 @@ export function SettingsPanel({
                       type="submit"
                       size="sm"
                       disabled={
-                        savingApi ||
+                        savingSettings ||
                         !apiId.trim() ||
                         (!apiHash.trim() && !settings?.api_hash_configured)
                       }
@@ -422,11 +449,11 @@ export function SettingsPanel({
                       <div>
                         <CardTitle className="text-sm font-semibold">下载引擎与内容策略</CardTitle>
                         <CardDescription className="text-xs">
-                          同时运行的 MTProto 下载任务数与受保护内容读取策略，调整后动态生效。
+                          MTProto 下载并发数、视频画质偏好与受保护内容读取策略，调整后动态生效。
                         </CardDescription>
                       </div>
                     </div>
-                    {(savingWorkers || savingProtected) && (
+                    {(savingWorkers || savingProtected || savingQuality) && (
                       <Spinner className="text-muted-foreground" />
                     )}
                   </div>
@@ -444,7 +471,7 @@ export function SettingsPanel({
                             type="button"
                             role="radio"
                             aria-checked={active}
-                            disabled={savingWorkers}
+                            disabled={savingSettings}
                             onClick={() => void handleWorkersChange(item.value)}
                             className={cn(
                               "flex flex-col gap-1 rounded-xl p-3 text-left transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60",
@@ -484,6 +511,32 @@ export function SettingsPanel({
 
                   <Separator className="opacity-70" />
 
+                  <Field data-disabled={!settings || savingSettings}>
+                    <FieldLabel id="video-quality-label">视频下载画质</FieldLabel>
+                    <ToggleGroup
+                      type="single"
+                      variant="outline"
+                      size="sm"
+                      aria-labelledby="video-quality-label"
+                      aria-describedby="video-quality-description"
+                      value={settings?.video_quality ?? "original"}
+                      disabled={!settings || savingSettings}
+                      onValueChange={(value) => void handleQualityChange(value)}
+                      className="max-w-full flex-wrap"
+                    >
+                      {VIDEO_QUALITY_OPTIONS.map(({ value, label }) => (
+                        <ToggleGroupItem key={value} value={value}>
+                          {label}
+                        </ToggleGroupItem>
+                      ))}
+                    </ToggleGroup>
+                    <FieldDescription id="video-quality-description" className="text-xs">
+                      默认下载消息主文件。最高可用选择分辨率最高的版本；指定档位优先选不超过该档位的最高版本，均超过时选最接近的版本。只选择 Telegram 已提供的版本，不转码，不影响已入队任务或已有同步进度。
+                    </FieldDescription>
+                  </Field>
+
+                  <Separator className="opacity-70" />
+
                   <div className="flex flex-col gap-2.5">
                     <div className="flex items-center justify-between gap-4">
                       <div className="flex items-center gap-2.5">
@@ -516,7 +569,7 @@ export function SettingsPanel({
                       <Switch
                         id="allow-protected"
                         checked={Boolean(settings?.allow_protected)}
-                        disabled={savingProtected}
+                        disabled={savingSettings}
                         onCheckedChange={(checked) => void handleProtectedChange(checked)}
                       />
                     </div>

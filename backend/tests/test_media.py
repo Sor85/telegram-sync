@@ -87,6 +87,46 @@ def test_media_kinds():
         assert message_media(msg) is None
 
 
+def video_variant(document_id, width, height, size=4):
+    doc = document(attrs=[types.DocumentAttributeVideo(10, width, height)])
+    doc.id = document_id
+    doc.size = size
+    return doc
+
+
+@pytest.mark.parametrize(("quality", "expected"), [
+    ("original", 90), ("highest", 91), ("1080p", 90), ("720p", 92), ("480p", 93),
+])
+def test_video_quality_uses_only_available_documents(quality, expected):
+    primary = video_variant(90, 1920, 1080)
+    highest = video_variant(91, 3840, 2160)
+    portrait = video_variant(92, 720, 1280)
+    smallest = video_variant(93, 960, 540)
+    invalid = video_variant(94, 7680, 4320, size=0)
+    playlist = document("video.m3u8", mime="application/vnd.apple.mpegurl")
+    playlist.id = 95
+    msg = types.Message(1, types.PeerUser(1), media=types.MessageMediaDocument(
+        document=primary, alt_documents=[portrait, playlist, invalid, smallest, highest],
+    ))
+    assert message_media(msg, quality).media_id == str(expected)
+    assert message_media(msg, quality, media_id="90").alternate is None
+    assert message_media(msg, quality, media_id="92").filename == "clip-720p.mp4"
+    assert message_media(msg, quality, media_id="92").alternate is portrait
+    assert message_media(msg, quality, media_id="95") is None
+
+
+def test_video_quality_retains_primary_when_equivalent_or_dimensions_unknown():
+    msg = types.Message(1, types.PeerUser(1), media=types.MessageMediaDocument(
+        document=video_variant(90, 1920, 1080),
+        alt_documents=[video_variant(91, 1920, 1080, 50), video_variant(92, 0, 0, 100)],
+    ))
+    assert message_media(msg, "highest").media_id == "90"
+    assert message_media(msg, "480p").media_id == "90"
+    msg.media.document = document()
+    msg.media.alt_documents = [video_variant(92, 0, 0, 100)]
+    assert message_media(msg, "480p").media_id == "90"
+
+
 def test_saved_entities_and_plain_links():
     msg = types.Message(1, types.PeerUser(1), message="隐藏 https://t.me/c/9/5。", entities=[
         types.MessageEntityTextUrl(0, 2, "https://t.me/example/8"),

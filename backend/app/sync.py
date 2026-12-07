@@ -173,7 +173,7 @@ class SavedSync:
                     continue
                 self.check_generation(generation)
                 cursor = message.id
-                direct, links, skipped = self.telegram.sync_entries(account, message, settings.kinds)
+                direct, links, skipped = await self.telegram.sync_entries(client, account, message, settings.kinds)
                 errors.extend(skipped)
                 for record in direct:
                     add(record)
